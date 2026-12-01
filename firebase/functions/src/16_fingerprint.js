@@ -65,7 +65,12 @@ exports.updateFingerprintApiKey = onCall(async (request) => {
   if (!authCtx) return { success: false, message: 'Session หมดอายุ กรุณา Login ใหม่' };
   const { apiKey } = request.data || {};
   try {
-    await FINGERPRINT_CONFIG_DOC.set({ apiKey: (apiKey || '').toString().trim() }, { merge: true });
+    const key = (apiKey || '').toString().trim();
+    // The key is the only thing between the internet and the member list
+    // through this endpoint, so a guessable one would reopen it. Blank is
+    // allowed: it switches the scanner endpoint off.
+    if (key && key.length < 16) return { success: false, message: 'API Key ต้องยาวอย่างน้อย 16 ตัวอักษร (เว้นว่าง = ปิดเครื่องสแกน)' };
+    await FINGERPRINT_CONFIG_DOC.set({ apiKey: key }, { merge: true });
     await logAudit_(authCtx.token.adminRole || authCtx.uid, 'UPDATE_FINGERPRINT_API_KEY', 'System', 'อัปเดต API Key สำหรับเครื่องสแกนลายนิ้วมือ');
     return { success: true, message: '🟢 บันทึก API Key สำเร็จแล้ว!' };
   } catch (e) {
@@ -79,9 +84,18 @@ exports.fingerprintWebhook = onRequest(async (req, res) => {
   try {
     const body = req.body || {};
     const configSnap = await FINGERPRINT_CONFIG_DOC.get();
-    const expectedKey = configSnap.exists ? configSnap.data().apiKey : '';
-    if (expectedKey && body.apiKey !== expectedKey) {
-      res.status(200).json({ access: false, message: 'Unauthorized API Key' });
+    const expectedKey = configSnap.exists ? (configSnap.data().apiKey || '') : '';
+    // No key set means no scanner has been set up — so the door is shut, not
+    // open. This used to read "no key, no check", which let anyone on the
+    // internet post fingerprint numbers 1, 2, 3… and get each member's name
+    // back while checking them in. Setting a key in Settings is what turns
+    // the scanner on.
+    if (!expectedKey) {
+      res.status(403).json({ access: false, message: 'Fingerprint scanner is not enabled' });
+      return;
+    }
+    if (body.apiKey !== expectedKey) {
+      res.status(403).json({ access: false, message: 'Unauthorized API Key' });
       return;
     }
 

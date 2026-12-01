@@ -11,11 +11,11 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db, FieldValue } = require('./util/admin');
-const { requireAuth, authOrNull } = require('./util/authGuard');
+const { requireAuth, authOrNull, ADMIN_OR_KIOSK, isKiosk_ } = require('./util/authGuard');
 const { recordCheckin_ } = require('./util/checkinGuard');
 const { isExpired_ } = require('./util/dates');
 const { logAudit_ } = require('./util/auditLog');
-const { daysUntil_, isBirthdayMonth_ } = require('./util/dates');
+const { daysUntil_, isBirthdayMonth_, gymDayKey_, addMonthsKey_, NO_EXPIRY, isStaff_ } = require('./util/dates');
 const { getNextReceiptNumber_ } = require('./util/receiptNumber');
 const config = require('./00_config');
 
@@ -45,14 +45,62 @@ async function computeBirthdayDiscount_(amount) {
 
 // ---- saveMemberData ----
 
+/**
+ * What a kiosk signup is allowed to say, rebuilt from the request.
+ *
+ * The cabinet signs up a walk-in who pays by scanning a slip, and nothing
+ * else. Everything that decides what they get for the money — start date,
+ * expiry, price, staff flag, PIN, coupon — is worked out here instead of being
+ * taken on trust, so a kiosk token lifted off the machine can't buy a year for
+ * the price of a month, skip the slip, or create a never-expiring account.
+ */
+async function kioskSignupData_(data) {
+  const pkgSnap = await db.collection('packages').doc(String(data.package || ' ')).get();
+  if (!pkgSnap.exists || (pkgSnap.data().status || 'Active') !== 'Active') {
+    return { error: '❌ ไม่พบแพ็กเกจนี้ หรือแพ็กเกจปิดขายอยู่' };
+  }
+  const fullName = String(data.fullName || '').trim().slice(0, 60);
+  const phone = String(data.phone || '').replace(/\D/g, '');
+  if (!fullName || !/^\d{9,10}$/.test(phone)) return { error: '❌ กรุณากรอกชื่อและเบอร์โทรให้ครบ' };
+  const dob = /^\d{4}-\d{2}-\d{2}$/.test(String(data.dob || '')) ? data.dob : '';
+
+  // Same rule the kiosk applies on screen; repeated here because the screen
+  // is not the thing being defended against.
+  const already = await db.collection('members').where('phone', '==', phone).limit(1).get();
+  if (!already.empty) return { error: '❌ เบอร์นี้เป็นสมาชิกอยู่แล้ว กรุณาเช็คอินแทนการสมัครใหม่' };
+
+  const start = gymDayKey_(new Date());
+  return {
+    data: {
+      fullName, phone, email: '', dob,
+      package: data.package,
+      startDate: start,
+      expiryDate: addMonthsKey_(start, pkgSnap.data().durationMonths || 1),
+      paymentMethod: 'transfer',
+      qrData: data.qrData
+    }
+  };
+}
+
 exports.saveMemberData = onCall(async (request) => {
-  const authCtx = authOrNull(request, 'admin');
+  const authCtx = authOrNull(request, ADMIN_OR_KIOSK);
   if (!authCtx) return { success: false, message: 'Session หมดอายุ กรุณา Login ใหม่' };
-  const data = request.data || {};
+  let data = request.data || {};
   try {
+    if (isKiosk_(authCtx)) {
+      const k = await kioskSignupData_(data);
+      if (k.error) return { success: false, message: k.error };
+      data = k.data;
+    }
+
+    // A staff account is never charged and never expires. Only the counter can
+    // make one — the kiosk path above has already dropped the flag.
+    const staff = data.staff === true;
+    if (staff) data.expiryDate = NO_EXPIRY;
+
     // ตรวจหลักฐานก่อนสร้างสมาชิก ถ้าสลิปซ้ำหรือไม่มีหลักฐาน จะได้ไม่เกิด
     // สมาชิกค้างไว้ในระบบโดยที่เงินไม่เข้า
-    const deferPaymentEarly = !!data.deferPayment;
+    const deferPaymentEarly = !!data.deferPayment || staff;
     const { checkPaymentProof_ } = require('./util/slip');
     const proof = deferPaymentEarly
       ? { ok: true, qrData: '', confirmedManually: false }
@@ -87,6 +135,7 @@ exports.saveMemberData = onCall(async (request) => {
       expiryLineNotifiedFor: '',
       birthdayLineNotifiedYear: '',
       winbackCouponCode: '',
+      staff,
       createdAt: FieldValue.serverTimestamp()
     });
 
@@ -108,11 +157,13 @@ exports.saveMemberData = onCall(async (request) => {
 
     let receiptNo = '';
     const deferPayment = !!data.deferPayment;
-    if (!deferPayment && chargeAmount > 0) {
+    if (!deferPayment && !staff && chargeAmount > 0) {
       receiptNo = await getNextReceiptNumber_();
       const paymentMethod = data.paymentMethod === 'transfer' ? 'โอนเงิน' : 'เงินสด';
       await db.collection('payments').add({
         timestamp: FieldValue.serverTimestamp(),
+        kind: 'new', // สมัครใหม่ — รายงานแยกยอดจากการต่ออายุด้วยช่องนี้
+        memberDocId: memberRef.id,
         memberName: data.fullName,
         package: data.package,
         qrData: proof.qrData,
@@ -135,13 +186,17 @@ exports.saveMemberData = onCall(async (request) => {
 
     await logAudit_(authCtx.token.adminRole || authCtx.uid, 'ADD_MEMBER', data.fullName,
       `แพ็กเกจ: ${data.package} (PIN: ${pinInput})` +
-      (deferPayment ? ' (รอชำระเงินรวมกับบิลลูกค้ารายวัน)' : (receiptNo ? ` ชำระเงิน ${chargeAmount} บาท ใบเสร็จ: ${receiptNo}` : ' (ยังไม่ชำระเงิน)')) + couponNote);
+      (staff ? ' (บัญชีพนักงาน ไม่มีวันหมดอายุ ไม่เก็บเงิน)'
+        : deferPayment ? ' (รอชำระเงินรวมกับบิลลูกค้ารายวัน)'
+          : (receiptNo ? ` ชำระเงิน ${chargeAmount} บาท ใบเสร็จ: ${receiptNo}` : ' (ยังไม่ชำระเงิน)')) + couponNote);
 
     return {
       success: true,
-      message: deferPayment
-        ? 'ลงทะเบียนสมาชิกสำเร็จ! กำลังพากลับไปรวมบิลกับรายการรายวัน...'
-        : `ลงทะเบียนสมาชิกสำเร็จ! PIN สำหรับเข้ายิมบนมือถือคือ: ${pinInput}${couponNote}${receiptNo ? ' 🧾 ใบเสร็จ: ' + receiptNo : ''}`,
+      message: staff
+        ? `เพิ่มบัญชีพนักงานสำเร็จ! ไม่มีวันหมดอายุ และไม่นับรวมเป็นสมาชิก · PIN: ${pinInput}`
+        : deferPayment
+          ? 'ลงทะเบียนสมาชิกสำเร็จ! กำลังพากลับไปรวมบิลกับรายการรายวัน...'
+          : `ลงทะเบียนสมาชิกสำเร็จ! PIN สำหรับเข้ายิมบนมือถือคือ: ${pinInput}${couponNote}${receiptNo ? ' 🧾 ใบเสร็จ: ' + receiptNo : ''}`,
       referralCode: ownCode,
       receiptNo,
       chargeAmount,
@@ -187,6 +242,16 @@ exports.updateMemberData = onCall(async (request) => {
       update.freezeStartDate = '';
     }
 
+    // An older page that doesn't know about staff accounts sends no flag at
+    // all; that must leave the account as it is rather than demote it.
+    const staff = typeof data.staff === 'boolean' ? data.staff : isStaff_(current);
+    if (staff) {
+      expiryDateToSet = NO_EXPIRY;
+    } else if (expiryDateToSet === NO_EXPIRY) {
+      return { success: false, message: 'ยกเลิกบัญชีพนักงานแล้ว กรุณาใส่วันหมดอายุใหม่ด้วย' };
+    }
+    update.staff = staff;
+
     update.fullName = data.fullName;
     update.phone = (data.phone || '').toString();
     update.email = data.email;
@@ -203,7 +268,9 @@ exports.updateMemberData = onCall(async (request) => {
     if (typeof data.dob !== 'undefined') update.dob = data.dob || '';
 
     await ref.update(update);
-    await logAudit_(authCtx.token.adminRole || authCtx.uid, 'EDIT_MEMBER', data.fullName, 'อัปเดตข้อมูลสมาชิก' + freezeNote);
+    const staffNote = staff !== isStaff_(current)
+      ? (staff ? ' (เปลี่ยนเป็นบัญชีพนักงาน ไม่มีวันหมดอายุ)' : ' (ยกเลิกบัญชีพนักงาน)') : '';
+    await logAudit_(authCtx.token.adminRole || authCtx.uid, 'EDIT_MEMBER', data.fullName, 'อัปเดตข้อมูลสมาชิก' + freezeNote + staffNote);
     return { success: true, message: 'อัปเดตข้อมูลสมาชิกเรียบร้อยแล้ว!' + freezeNote };
   } catch (e) {
     return { success: false, message: e.toString() };
@@ -252,7 +319,11 @@ async function getMemberListCore_() {
       referralCode: m.referralCode || '',
       referredBy: m.referredBy || '',
       dob: m.dob || '',
-      isBirthdayMonth: isBirthdayMonth_(m.dob)
+      isBirthdayMonth: isBirthdayMonth_(m.dob),
+      staff: isStaff_(m),
+      // The day they signed up, on the gym's calendar — not startDate, which
+      // staff can set to any day. This is what "สมัครใหม่วันนี้" goes by.
+      createdDate: m.createdAt && m.createdAt.toDate ? gymDayKey_(m.createdAt.toDate()) : ''
     };
   });
 }
@@ -267,7 +338,7 @@ module.exports.getMemberListCore_ = getMemberListCore_;
 // ---- Birthday discount settings ----
 
 exports.getBirthdayDiscountSettings = onCall(async (request) => {
-  requireAuth(request, 'admin');
+  requireAuth(request, ADMIN_OR_KIOSK);
   const snap = await db.collection('config').doc('birthdayDiscount').get();
   return {
     type: snap.exists ? (snap.data().type || 'Percent') : 'Percent',
@@ -362,7 +433,8 @@ exports.getCheckInLeaderboard = onCall(async (request) => {
   requireAuth(request, 'admin');
   try {
     const snap = await db.collection('members').get();
-    const list = snap.docs.map((doc) => {
+    // Staff come in every day; ranked with customers they'd top the board.
+    const list = snap.docs.filter((doc) => !isStaff_(doc.data())).map((doc) => {
       const m = doc.data();
       return { fullName: m.fullName, package: m.package, status: m.status || 'Active', checkInCount: m.checkInCount || 0 };
     });
@@ -376,7 +448,7 @@ exports.getCheckInLeaderboard = onCall(async (request) => {
 // ---- manualCheckIn ----
 
 exports.manualCheckIn = onCall(async (request) => {
-  const authCtx = authOrNull(request, 'admin');
+  const authCtx = authOrNull(request, ADMIN_OR_KIOSK);
   if (!authCtx) return { success: false, message: 'Session หมดอายุ กรุณา Login ใหม่' };
   const { docId } = request.data || {};
   try {
@@ -414,6 +486,44 @@ exports.manualCheckIn = onCall(async (request) => {
   } catch (e) {
     return { success: false, message: e.toString() };
   }
+});
+
+// ---- kioskFindMember ----
+//
+// The kiosk used to pull the whole member list (phones, emails, birthdays)
+// onto the cabinet and search it there. Now it asks about one phone number at
+// a time and gets back only what the check-in screen shows — so the cabinet
+// never holds anyone's details but the person standing at it.
+exports.kioskFindMember = onCall(async (request) => {
+  requireAuth(request, ADMIN_OR_KIOSK);
+  const phone = String((request.data || {}).phone || '').replace(/\D/g, '');
+  if (!/^\d{9,10}$/.test(phone)) return [];
+  // Stored numbers aren't all digits-only, so match on digits rather than
+  // trusting an equality query to find "081-234-5678".
+  const snap = await db.collection('members').get();
+  // A punch-card customer types the same phone number at the cabinet, so the
+  // lookup answers for both. Only the name and visit counts go back.
+  const { findPunchCardsByPhone_ } = require('./20_punch');
+  const punch = (await findPunchCardsByPhone_(phone)).map((c) => ({
+    kind: 'punch', cardId: c.cardId, fullName: c.fullName,
+    remaining: c.remaining, totalBought: c.totalBought
+  }));
+  return snap.docs
+    .filter((doc) => (doc.data().phone || '').toString().replace(/\D/g, '') === phone)
+    .map((doc) => {
+      const m = doc.data();
+      return {
+        docId: doc.id,
+        fullName: m.fullName,
+        package: m.package || '',
+        expiryDate: m.expiryDate || '',
+        status: m.status || 'Active',
+        checkInCount: m.checkInCount || 0,
+        isBirthdayMonth: isBirthdayMonth_(m.dob),
+        staff: isStaff_(m)
+      };
+    })
+    .concat(punch);
 });
 
 // ---- getMemberProfile (member's own view) ----
@@ -473,7 +583,7 @@ exports.getExpiringMembers = onCall(async (request) => {
     const list = [];
     snap.forEach((doc) => {
       const m = doc.data();
-      if (!m.expiryDate) return;
+      if (!m.expiryDate || isStaff_(m)) return;
       const daysLeft = daysUntil_(m.expiryDate);
       if (daysLeft === null || daysLeft > config.EXPIRY_ALERT_DAYS) return;
       list.push({ fullName: m.fullName, phone: m.phone || '', package: m.package, expiryDate: m.expiryDate, daysLeft });
@@ -494,7 +604,7 @@ exports.getBirthdayMembersThisMonth = onCall(async (request) => {
     const list = [];
     snap.forEach((doc) => {
       const m = doc.data();
-      if (!m.dob || !isBirthdayMonth_(m.dob)) return;
+      if (!m.dob || !isBirthdayMonth_(m.dob) || isStaff_(m)) return;
       const dob = new Date(m.dob);
       list.push({ fullName: m.fullName, phone: m.phone || '', package: m.package, birthDay: dob.getDate() });
     });

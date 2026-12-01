@@ -136,6 +136,23 @@
       <div id="packageList" class="space-y-2 mt-4 text-sm"></div>
     </div>
 
+    <!-- Punch-card packages -->
+    <div class="panel rounded-2xl p-5 border border-purple-900/50">
+      <h3 class="text-xs uppercase tracking-widest text-purple-300 mb-1">แพ็กเกจเหมาจ่าย (ซื้อเป็นครั้ง)</h3>
+      <p class="text-gray-500 text-[11px] mb-3">ขายที่หน้า POS · ใช้ได้จนกว่าจะครบจำนวนครั้ง ไม่มีวันหมดอายุ · หักวันละ 1 ครั้งตอนเช็คอิน</p>
+      <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 mb-3">
+        <input id="pp_name" placeholder="ชื่อ เช่น เหมา 10 ครั้ง" class="fld sm:col-span-2">
+        <input id="pp_visits" type="number" min="1" placeholder="กี่ครั้ง" class="fld">
+        <input id="pp_price" type="number" min="0" placeholder="ราคา (บาท)" class="fld">
+        <select id="pp_status" class="fld cursor-pointer"><option value="Active">เปิดขาย</option><option value="Inactive">ปิดขาย</option></select>
+      </div>
+      <div class="flex gap-2">
+        <button id="btnSavePunch" class="px-5 py-2.5 rounded-xl text-sm font-bold bg-purple-700 hover:bg-purple-600"><i class="fa-solid fa-plus mr-1"></i>เพิ่มแพ็กเกจเหมา</button>
+        <button id="btnCancelPunch" class="hidden bg-gray-900 hover:bg-gray-800 border border-gray-800 px-5 py-2.5 rounded-xl text-sm">ยกเลิกแก้ไข</button>
+      </div>
+      <div id="punchPkgList" class="space-y-2 mt-4 text-sm"></div>
+    </div>
+
     <!-- Day pass prices -->
     <div class="panel rounded-2xl p-5">
       <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3">ราคาค่าเข้ายิมรายวัน (Day Pass)</h3>
@@ -183,11 +200,12 @@
     <div class="panel rounded-2xl p-5">
       <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-1">เครื่องสแกนลายนิ้วมือหน้าประตู</h3>
       <p class="text-gray-500 text-[11px] mb-3">API Key ที่โปรแกรมตัวกลางของเครื่องสแกนต้องใช้ส่งข้อมูลเข้าระบบ (ตั้งใหม่ได้ตลอด ตัวเก่าจะใช้ไม่ได้ทันที)</p>
+      <p class="text-yellow-500/80 text-[11px] mb-3">🔒 ปิดอยู่จนกว่าจะตั้ง API Key — ระบบไม่รับข้อมูลจากเครื่องสแกนเลยถ้ายังไม่มี Key (ต้องยาวอย่างน้อย 16 ตัวอักษร)</p>
       <div class="flex gap-2">
-        <input id="fp_apiKey" placeholder="API Key ใหม่ (เว้นว่าง = ไม่เปลี่ยน)" class="fld fld-grow">
+        <input id="fp_apiKey" placeholder="API Key ใหม่ อย่างน้อย 16 ตัวอักษร" class="fld fld-grow" autocomplete="off">
         <button id="btnSaveApiKey" class="btn-primary shrink-0 px-5 rounded-xl text-sm font-bold">บันทึก</button>
       </div>
-      <p class="text-gray-600 text-[11px] mt-2">Webhook URL: <span class="font-mono text-gray-500">https://us-central1-industrial-muscle-fitness.cloudfunctions.net/fingerprintWebhook</span></p>
+      <p class="text-gray-600 text-[11px] mt-2">Webhook URL: <span class="font-mono text-gray-500">https://asia-southeast1-industrial-muscle-fitness.cloudfunctions.net/fingerprintWebhook</span></p>
     </div>
 
     <div class="panel rounded-2xl p-5">
@@ -253,6 +271,7 @@
       ]);
 
       renderPackages(packages);
+      loadPunchPackages().catch(() => {});
       document.getElementById('dp_student').value = dayPass.student;
       document.getElementById('dp_adult').value = dayPass.adult;
       document.getElementById('bd_type').value = birthday.type;
@@ -401,6 +420,59 @@
       ['am_user', 'am_pass', 'am_role', 'am_email'].forEach((id) => document.getElementById(id).value = '');
       document.getElementById('adminModal').classList.remove('hidden');
     };
+
+    // ---------- Punch-card packages ----------
+    let editingPunchId = null;
+    async function loadPunchPackages() {
+      const list = await callServer('getPunchPackageList');
+      const esc = (s) => (s || '').toString().replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      document.getElementById('punchPkgList').innerHTML = list.length ? list.map((p, i) => `
+        <div class="flex justify-between items-center bg-black/40 border border-gray-800 rounded-lg px-3 py-2 ${p.status === 'Inactive' ? 'opacity-50' : ''}">
+          <span>${esc(p.name)} <span class="text-gray-500">· ${p.visits} ครั้ง · ${p.price.toLocaleString('th-TH')} บาท${p.status === 'Inactive' ? ' · ปิดขาย' : ''}</span></span>
+          <span class="shrink-0">
+            <button data-ppedit="${i}" class="text-blue-400 hover:text-blue-300 px-1.5"><i class="fa-solid fa-pen"></i></button>
+            <button data-ppdel="${i}" class="text-red-400 hover:text-red-300 px-1.5"><i class="fa-solid fa-trash"></i></button>
+          </span>
+        </div>`).join('') : '<p class="text-gray-600 text-xs">ยังไม่มีแพ็กเกจเหมาจ่าย</p>';
+      document.querySelectorAll('[data-ppedit]').forEach((b) => b.onclick = () => {
+        const p = list[+b.dataset.ppedit];
+        editingPunchId = p.docId;
+        document.getElementById('pp_name').value = p.name;
+        document.getElementById('pp_visits').value = p.visits;
+        document.getElementById('pp_price').value = p.price;
+        document.getElementById('pp_status').value = p.status;
+        document.getElementById('btnSavePunch').innerHTML = '<i class="fa-solid fa-check mr-1"></i>บันทึกการแก้ไข';
+        document.getElementById('btnCancelPunch').classList.remove('hidden');
+      });
+      document.querySelectorAll('[data-ppdel]').forEach((b) => b.onclick = async () => {
+        const p = list[+b.dataset.ppdel];
+        if (!confirm(`ลบแพ็กเกจ "${p.name}"?\nบัตรที่ขายไปแล้วยังใช้ได้ตามเดิม (ถ้าแค่อยากหยุดขาย ใช้ "ปิดขาย" แทน)`)) return;
+        const res = await callServer('deletePunchPackage', { docId: p.docId });
+        alert(res.message);
+        if (res.success) await loadPunchPackages();
+      });
+    }
+    function resetPunchForm() {
+      editingPunchId = null;
+      ['pp_name', 'pp_visits', 'pp_price'].forEach((id) => { document.getElementById(id).value = ''; });
+      document.getElementById('pp_status').value = 'Active';
+      document.getElementById('btnSavePunch').innerHTML = '<i class="fa-solid fa-plus mr-1"></i>เพิ่มแพ็กเกจเหมา';
+      document.getElementById('btnCancelPunch').classList.add('hidden');
+    }
+    async function savePunchPackage() {
+      const payload = {
+        docId: editingPunchId || undefined,
+        name: document.getElementById('pp_name').value.trim(),
+        visits: document.getElementById('pp_visits').value,
+        price: document.getElementById('pp_price').value,
+        status: document.getElementById('pp_status').value
+      };
+      const res = await callServer('savePunchPackage', payload);
+      alert(res.message);
+      if (res.success) { resetPunchForm(); await loadPunchPackages(); }
+    }
+    document.getElementById('btnSavePunch').addEventListener('click', savePunchPackage);
+    document.getElementById('btnCancelPunch').addEventListener('click', resetPunchForm);
 
     // ---------- Packages ----------
     // Package name doubles as the Firestore doc ID, so editing keeps the

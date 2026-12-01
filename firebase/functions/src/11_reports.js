@@ -7,7 +7,7 @@
 const { onCall } = require('firebase-functions/v2/https');
 const { db } = require('./util/admin');
 const { requireAuth } = require('./util/authGuard');
-const { daysUntil_, isExpired_, gymDayKey_, gymTimeStr_, gymDayLabel_ } = require('./util/dates');
+const { daysUntil_, isExpired_, gymDayKey_, gymTimeStr_, gymDayLabel_, isStaff_ } = require('./util/dates');
 const config = require('./00_config');
 
 function isDayPassItemName_(n) { return (n || '').toString().indexOf('ค่าเข้าใช้บริการฟิตเนสรายวัน') !== -1; }
@@ -21,6 +21,19 @@ function dayPassKind_(n) {
   return 'unknown';
 }
 function isMembershipItemName_(n) { return (n || '').toString().indexOf('สมัครสมาชิกรายเดือน') !== -1; }
+const { isPunchItemName_ } = require('./20_punch');
+
+// Payments written since the split carry `kind`. Older ones don't, so a
+// payment is taken as the signup when it was rung up within this long of the
+// member being created — that is the add-member form charging on save. Any
+// other payment for a member is a renewal.
+const SIGNUP_MATCH_MS = 15 * 60 * 1000;
+function paymentKind_(p, createdByName, createdById) {
+  if (p.kind === 'new' || p.kind === 'renewal') return p.kind;
+  const ts = p.timestamp.toDate().getTime();
+  const created = (p.memberDocId && createdById[p.memberDocId]) || createdByName[p.memberName] || [];
+  return created.some((c) => Math.abs(c - ts) <= SIGNUP_MATCH_MS) ? 'new' : 'renewal';
+}
 function isTrainerFeeItemName_(n) { return (n || '').toString().indexOf('ค่าเทรนเนอร์:') !== -1; }
 // Coupon / manual discounts are stored as negative-price line items. They only
 // ever apply to the day-pass subtotal (enforced in processDailyPayment), so
@@ -52,7 +65,7 @@ exports.getMonthlyStats = onCall(async (request) => {
     const memberSnap = await db.collection('members').get();
     memberSnap.forEach((doc) => {
       const startRaw = doc.data().startDate;
-      if (!startRaw) return;
+      if (!startRaw || isStaff_(doc.data())) return; // a staff account isn't a new member
       const key = startRaw.slice(0, 7);
       if (keyIndex[key]) keyIndex[key].newMembers++;
     });
@@ -100,7 +113,11 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
     const key = cursor.toISOString().slice(0, 10);
     // expenseCash/expenseTransfer split the day's purchases by how they were
     // paid for, so the table can say which pocket the money came out of.
-    dailyBuckets[key] = { date: key, membership: 0, dayPass: 0, products: 0, membershipCount: 0, dailyTxnCount: 0, expenses: 0, expenseCash: 0, expenseTransfer: 0, cash: 0, transfer: 0 };
+    // `products` still includes punch-card sales, so the per-day table and its
+    // hand-entered overrides keep balancing on the same three columns; `punch`,
+    // `membershipNew` and `membershipRenew` say how those columns break down.
+    dailyBuckets[key] = { date: key, membership: 0, dayPass: 0, products: 0, membershipCount: 0, dailyTxnCount: 0, expenses: 0, expenseCash: 0, expenseTransfer: 0, cash: 0, transfer: 0,
+      membershipNew: 0, membershipRenew: 0, punch: 0 };
     orderedKeys.push(key);
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
@@ -112,6 +129,20 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
   let dayPassStudent = 0, dayPassAdult = 0, dayPassUnknown = 0, productQty = 0;
   const productRevenueMap = {};
   const trainerFeeMap = {};
+  // สมัครใหม่ / ต่ออายุ / บัตรเหมาจ่าย
+  let totalMembershipNew = 0, totalMembershipRenew = 0, membershipNewCount = 0, membershipRenewCount = 0;
+  let totalPunch = 0, punchSales = 0, punchVisitsSold = 0;
+  const newSignupNames = [];
+
+  // When each member was created, for telling an old signup payment from a renewal.
+  const createdByName = {}, createdById = {};
+  (await db.collection('members').get()).forEach((doc) => {
+    const m = doc.data();
+    if (!m.createdAt || !m.createdAt.toDate) return;
+    const t = m.createdAt.toDate().getTime();
+    createdById[doc.id] = [t];
+    (createdByName[m.fullName] = createdByName[m.fullName] || []).push(t);
+  });
 
   // 1) Membership renewals/signups — payments collection.
   const paySnap = await db.collection('payments').get();
@@ -125,6 +156,14 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
     totalMembership += pAmount;
     membershipTxnCount++;
     if (dailyBuckets[pKey]) { dailyBuckets[pKey].membership += pAmount; dailyBuckets[pKey].membershipCount++; }
+    if (paymentKind_(p, createdByName, createdById) === 'new') {
+      totalMembershipNew += pAmount; membershipNewCount++;
+      newSignupNames.push({ date: pKey, name: p.memberName, package: p.package, amount: pAmount });
+      if (dailyBuckets[pKey]) dailyBuckets[pKey].membershipNew += pAmount;
+    } else {
+      totalMembershipRenew += pAmount; membershipRenewCount++;
+      if (dailyBuckets[pKey]) dailyBuckets[pKey].membershipRenew += pAmount;
+    }
     if ((p.paymentMethod || 'เงินสด') === 'โอนเงิน') {
       totalTransfer += pAmount;
       if (dailyBuckets[pKey]) dailyBuckets[pKey].transfer += pAmount;
@@ -170,9 +209,19 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
           else dayPassUnknown += heads;
         }
       } else if (isMembershipItemName_(it.name)) {
+        // Signing up on a POS bill is always a new member — renewals never go
+        // through the till.
         totalMembership += lineTotal;
         membershipTxnCount++;
-        if (dailyBuckets[dKey]) { dailyBuckets[dKey].membership += lineTotal; dailyBuckets[dKey].membershipCount++; }
+        totalMembershipNew += lineTotal; membershipNewCount++;
+        const m = /^สมัครสมาชิกรายเดือน - (.+) \((.+)\)$/.exec(it.name || '');
+        newSignupNames.push({ date: dKey, name: m ? m[2] : it.name, package: m ? m[1] : '', amount: lineTotal });
+        if (dailyBuckets[dKey]) { dailyBuckets[dKey].membership += lineTotal; dailyBuckets[dKey].membershipCount++; dailyBuckets[dKey].membershipNew += lineTotal; }
+      } else if (isPunchItemName_(it.name)) {
+        totalPunch += lineTotal;
+        punchSales++;
+        punchVisitsSold += (parseInt(it.punchVisits, 10) || 0) * (parseInt(it.qty, 10) || 1);
+        if (dailyBuckets[dKey]) { dailyBuckets[dKey].products += lineTotal; dailyBuckets[dKey].punch += lineTotal; }
       } else {
         totalProducts += lineTotal;
         productQty += (parseInt(it.qty, 10) || 1);
@@ -239,27 +288,40 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
     const autoCash = dailyBuckets[oKey].cash;
     const autoTransfer = dailyBuckets[oKey].transfer;
 
-    totalCash -= dailyBuckets[oKey].cash;
-    totalTransfer -= dailyBuckets[oKey].transfer;
-    totalMembership -= dailyBuckets[oKey].membership;
-    totalDayPass -= dailyBuckets[oKey].dayPass;
-    totalProducts -= dailyBuckets[oKey].products;
+    const ob = dailyBuckets[oKey];
+    totalCash -= ob.cash;
+    totalTransfer -= ob.transfer;
+    totalMembership -= ob.membership;
+    totalMembershipNew -= ob.membershipNew;
+    totalMembershipRenew -= ob.membershipRenew;
+    totalDayPass -= ob.dayPass;
+    totalProducts -= (ob.products - ob.punch); // the bucket's products column carries punch too
+    totalPunch -= ob.punch;
 
-    dailyBuckets[oKey].cash = o.cash || 0;
-    dailyBuckets[oKey].transfer = o.transfer || 0;
+    ob.cash = o.cash || 0;
+    ob.transfer = o.transfer || 0;
     const hasFullOverride = o.membership !== '' && o.membership !== undefined && o.membership !== null;
     if (hasFullOverride) {
-      dailyBuckets[oKey].membership = o.membership || 0;
-      dailyBuckets[oKey].dayPass = o.dayPass || 0;
-      dailyBuckets[oKey].products = o.products || 0;
+      ob.membership = o.membership || 0;
+      ob.dayPass = o.dayPass || 0;
+      ob.products = o.products || 0;
+      // A typed-in day only has the three totals, so its split is unknown:
+      // the membership figure is reported apart, and punch sales sit in products.
+      ob.membershipNew = 0;
+      ob.membershipRenew = 0;
+      ob.membershipUnsplit = ob.membership;
+      ob.punch = 0;
     }
-    dailyBuckets[oKey].cashTransferOverridden = true;
+    ob.cashTransferOverridden = true;
 
-    totalCash += dailyBuckets[oKey].cash;
-    totalTransfer += dailyBuckets[oKey].transfer;
-    totalMembership += dailyBuckets[oKey].membership;
-    totalDayPass += dailyBuckets[oKey].dayPass;
-    totalProducts += dailyBuckets[oKey].products;
+    totalCash += ob.cash;
+    totalTransfer += ob.transfer;
+    totalMembership += ob.membership;
+    totalMembershipNew += ob.membershipNew;
+    totalMembershipRenew += ob.membershipRenew;
+    totalDayPass += ob.dayPass;
+    totalProducts += (ob.products - ob.punch);
+    totalPunch += ob.punch;
 
     overriddenDays.push({
       date: oKey,
@@ -307,18 +369,23 @@ async function getRevenueReportCore_(startDateStr, endDateStr) {
     startDate: startDateStr, endDate: endDateStr,
     totals: {
       membership: totalMembership, dayPass: totalDayPass, products: totalProducts,
-      grandTotal: totalMembership + totalDayPass + totalProducts,
+      grandTotal: totalMembership + totalDayPass + totalProducts + totalPunch,
       membershipCount: membershipTxnCount, dailyCount: dailyTxnCount,
+      // สมาชิกรายเดือน แยกสมัครใหม่กับต่ออายุ — membershipOther คือวันที่พิมพ์ยอดเอง แยกไม่ได้
+      membershipNew: totalMembershipNew, membershipRenew: totalMembershipRenew,
+      membershipOther: Math.round((totalMembership - totalMembershipNew - totalMembershipRenew) * 100) / 100,
+      membershipNewCount, membershipRenewCount,
+      punch: totalPunch, punchSales, punchVisitsSold,
       // จำนวนคนที่ซื้อค่าเข้า แยกตามราคา และจำนวนชิ้นสินค้าที่ขายได้
       dayPassStudent, dayPassAdult, dayPassUnknown,
       dayPassPeople: dayPassStudent + dayPassAdult + dayPassUnknown,
       productQty,
       expenses: totalExpenses,
       monthlyBills: totalMonthlyBills,
-      netProfit: (totalMembership + totalDayPass + totalProducts) - totalExpenses - totalMonthlyBills,
+      netProfit: (totalMembership + totalDayPass + totalProducts + totalPunch) - totalExpenses - totalMonthlyBills,
       cash: totalCash, transfer: totalTransfer
     },
-    breakdown, topProducts, overriddenDays,
+    breakdown, topProducts, overriddenDays, newSignups: newSignupNames.sort((a, b) => (a.date < b.date ? -1 : 1)),
     trainerFees: { total: totalTrainerFees, breakdown: trainerFeeBreakdown }
   };
 }
@@ -338,6 +405,7 @@ exports.getDashboardStats = onCall(async (request) => {
     let total = 0, active = 0;
     memberSnap.forEach((doc) => {
       const m = doc.data();
+      if (isStaff_(m)) return; // staff accounts are not members, so in neither count
       total++;
       const status = m.status || 'Active';
       // กฎเดียวกับหน้าเช็คอิน — ใช้ได้ถึงสิ้นวันของวันหมดอายุ
@@ -381,7 +449,7 @@ exports.getLatestCheckIn = onCall(async (request) => {
       if (!memberSnap.empty) {
         const m = memberSnap.docs[0].data();
         result.package = m.package;
-        result.expiryDate = m.expiryDate || '';
+        result.expiryDate = isStaff_(m) ? '' : (m.expiryDate || '');
         result.checkInCount = m.checkInCount || 0;
         const daysLeft = daysUntil_(m.expiryDate);
         result.daysLeft = daysLeft;

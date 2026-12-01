@@ -52,8 +52,8 @@
             <input id="f_phone" type="tel" class="fld">
           </div>
           <div>
-            <label class="lbl">Email Address</label>
-            <input id="f_email" type="email" class="fld">
+            <label class="lbl">Email Address <span class="text-gray-600 normal-case">(ไม่บังคับ — เว้นว่างได้)</span></label>
+            <input id="f_email" type="email" class="fld" autocomplete="off">
           </div>
           <div>
             <label class="lbl">วันเดือนปีเกิด <span class="text-gray-600 normal-case">(ไม่บังคับ — รับส่วนลด <span id="bdLabel1">5%</span> ตอนต่ออายุในเดือนเกิด)</span></label>
@@ -70,6 +70,7 @@
           <div>
             <label class="lbl">Expiry Date (Auto)</label>
             <input id="f_expiryDate" type="date" class="fld bg-gray-900 text-gray-500">
+            <div id="f_noExpiry" class="hidden fld bg-gray-900 text-gray-400">♾️ ไม่มีวันหมดอายุ (บัญชีพนักงาน)</div>
           </div>
           <div>
             <label class="lbl">Membership Status</label>
@@ -82,9 +83,21 @@
           <div>
             <label class="lbl">Check-in PIN (4 Digits)</label>
             <span class="block text-[9px] text-gray-600 mb-1.5">รหัส 4 หลักสำหรับเช็คอิน (เว้นว่าง = 1234)</span>
-            <input id="f_pin" type="password" maxlength="4" inputmode="numeric" placeholder="••••"
+            <!-- Not type="password" on purpose. A password box next to an email box
+                 looks like a login form to Chrome, which then fills the staff
+                 member's own saved username into Email and their password into PIN.
+                 A text box drawn as dots keeps the PIN hidden without that. -->
+            <input id="f_pin" type="text" maxlength="4" inputmode="numeric" placeholder="••••" autocomplete="off"
+                   style="-webkit-text-security: disc"
                    class="fld tracking-[0.6em] text-center font-bold">
           </div>
+          <label id="staffRow" class="sm:col-span-2 flex items-start gap-3 bg-black/50 border border-gray-800 rounded-xl p-3 cursor-pointer hover:border-gray-600">
+            <input id="f_staff" type="checkbox" class="mt-1 w-4 h-4 accent-red-600 cursor-pointer">
+            <span>
+              <span class="text-sm font-bold">บัญชีพนักงาน</span>
+              <span class="block text-gray-500 text-[11px]">ไม่มีวันหมดอายุ ไม่เก็บเงิน และไม่นับรวมในยอดสมาชิก — สำหรับบัญชีอย่าง ADMIN ที่หน้าเคาน์เตอร์ใช้ ไม่ใช่ลูกค้า</span>
+            </span>
+          </label>
         </div>
 
         <div class="bg-black/50 border border-gray-800 rounded-2xl p-4 mb-5 text-center">
@@ -178,7 +191,7 @@
   <script type="module">
     import { callServer, auth, onAuthStateChanged, signOut } from '../shared/firebase-init.js';
     import { renderNav } from '../shared/admin-nav.js';
-    import { membershipState } from '../shared/membership-status.js';
+    import { membershipState, isStaff, expiryText, NO_EXPIRY } from '../shared/membership-status.js';
     import { loadPosState, savePosState } from '../shared/pos-state.js';
     import { showPaymentQr } from '../shared/payment-qr.js';
     import { gymToday, addMonths } from '../shared/gym-date.js';
@@ -223,6 +236,19 @@
       $('btnCancelEdit').addEventListener('click', resetForm);
       $('btnCancelAddOn').addEventListener('click', () => { window.location.href = 'pos.html'; });
       $('btnShowQrMember').addEventListener('click', () => showPaymentQr(callServer));
+      $('f_staff').addEventListener('change', () => { syncStaff(); recalcExpiryAndPrice(); });
+    }
+
+    // A staff account has no expiry to pick and nothing to pay, so both the
+    // date and the payment box step aside while the box is ticked.
+    function syncStaff() {
+      const staff = $('f_staff').checked;
+      $('f_expiryDate').classList.toggle('hidden', staff);
+      $('f_noExpiry').classList.toggle('hidden', !staff);
+      const editing = !!$('f_docId').value;
+      $('paymentSection').classList.toggle('hidden', staff || editing || addOnMode);
+      $('btnSubmit').textContent = editing ? 'บันทึกการแก้ไข'
+        : staff ? 'เพิ่มบัญชีพนักงาน' : (addOnMode ? 'สมัครสมาชิก แล้วกลับไปรวมบิล' : 'Register & Link Fingerprint');
     }
 
     async function loadPackages() {
@@ -248,7 +274,7 @@
     function recalcExpiryAndPrice() {
       const start = $('f_startDate').value;
       const pkgInfo = packages.find((p) => p.name === $('f_package').value);
-      if (start) {
+      if (start && !$('f_staff').checked) {
         $('f_expiryDate').value = addMonths(start, pkgInfo ? pkgInfo.durationMonths : 1);
       }
 
@@ -282,10 +308,12 @@
 
       // Counted from the expiry dates, not the status field. The old count read
       // status and so reported all 56 as Active while 9 had already lapsed.
-      const expired = members.filter((m) => membershipState(m).state === 'expired');
-      const expiring = members.filter((m) => membershipState(m).state === 'expiring');
-      $('statTotal').textContent = members.length;
-      $('statActive').textContent = members.length - expired.length;
+      // Staff accounts stay in the list but are not members, so not in the counts.
+      const customers = members.filter((m) => !isStaff(m));
+      const expired = customers.filter((m) => membershipState(m).state === 'expired');
+      const expiring = customers.filter((m) => membershipState(m).state === 'expiring');
+      $('statTotal').textContent = customers.length;
+      $('statActive').textContent = customers.length - expired.length;
       $('statExpired').textContent = expired.length;
       $('statExpiring').textContent = expiring.length;
       $('expiredChip').classList.toggle('hidden', expired.length === 0);
@@ -307,7 +335,7 @@
             <div class="min-w-0">
               <p class="font-bold text-sm truncate ${st.state === 'expired' ? 'text-red-200' : ''}">${escapeHtml(m.fullName)}${m.isBirthdayMonth ? ' <i class="fa-solid fa-cake-candles text-yellow-500 text-xs"></i>' : ''}</p>
               <p class="text-gray-500 text-[11px]">${escapeHtml(m.package || '')} • ${escapeHtml(m.phone || '')}</p>
-              <p class="${dateColor} text-[10px] mt-0.5"><i class="fa-solid fa-calendar-days mr-1"></i>หมดอายุ ${escapeHtml(m.expiryDate || '-')} • <i class="fa-solid fa-dumbbell mr-1"></i>${m.checkInCount || 0} ครั้ง</p>
+              <p class="${dateColor} text-[10px] mt-0.5"><i class="fa-solid fa-calendar-days mr-1"></i>${st.staff ? '' : 'หมดอายุ '}${escapeHtml(expiryText(m))} • <i class="fa-solid fa-dumbbell mr-1"></i>${m.checkInCount || 0} ครั้ง</p>
             </div>
             <span class="${st.badgeClass} shrink-0 whitespace-nowrap">${escapeHtml(st.label)}</span>
           </div>
@@ -353,7 +381,8 @@
       $('f_dob').value = m.dob || '';
       $('f_package').value = m.package || '';
       $('f_startDate').value = m.startDate || '';
-      $('f_expiryDate').value = m.expiryDate || '';
+      $('f_staff').checked = isStaff(m);
+      $('f_expiryDate').value = isStaff(m) ? '' : (m.expiryDate || '');
       $('f_status').value = m.status || 'Active';
       $('f_fingerprintId').value = m.fingerprintId || '';
       $('f_pin').value = '';
@@ -362,6 +391,7 @@
       $('paymentSection').classList.add('hidden');
       $('btnSubmit').textContent = 'บันทึกการแก้ไข';
       $('formErr').classList.add('hidden');
+      syncStaff();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -369,12 +399,14 @@
       ['f_docId', 'f_fullName', 'f_phone', 'f_email', 'f_dob', 'f_pin', 'f_fingerprintId', 'f_coupon'].forEach((id) => { $(id).value = ''; });
       $('f_status').value = 'Active';
       $('f_payMethod').value = 'cash';
+      $('f_staff').checked = false;
       $('f_startDate').value = gymToday();
       $('formTitle').textContent = 'Add New Gym Member';
       $('editModeIndicator').classList.add('hidden');
       $('paymentSection').classList.remove('hidden');
       $('btnSubmit').textContent = 'Register & Link Fingerprint';
       $('formErr').classList.add('hidden');
+      syncStaff();
       recalcExpiryAndPrice();
     }
 
@@ -387,6 +419,7 @@
         $('f_phone').value = firstCustomer.phone || '';
       }
       $('addOnBanner').classList.remove('hidden');
+      $('staffRow').classList.add('hidden'); // a bill is for a customer, never a staff account
       $('paymentSection').classList.add('hidden'); // charged on the POS bill instead
       $('btnSubmit').textContent = 'สมัครสมาชิก แล้วกลับไปรวมบิล';
       $('btnSubmit').classList.add('!bg-green-600');
@@ -403,15 +436,17 @@
         startDate: $('f_startDate').value,
         expiryDate: $('f_expiryDate').value,
         status: $('f_status').value,
-        fingerprintId: $('f_fingerprintId').value.trim()
+        fingerprintId: $('f_fingerprintId').value.trim(),
+        staff: !addOnMode && $('f_staff').checked
       };
+      if (payload.staff) payload.expiryDate = NO_EXPIRY;
       const pin = $('f_pin').value.trim();
       if (pin) payload.pin = pin;
 
       if (!payload.fullName || !payload.phone || !payload.package || !payload.startDate || !payload.expiryDate) {
         return showErr('กรุณากรอกชื่อ เบอร์โทร แพ็กเกจ วันเริ่ม และวันหมดอายุให้ครบ');
       }
-      if (pin && pin.length !== 4) return showErr('PIN ต้องเป็นตัวเลข 4 หลัก');
+      if (pin && !/^\d{4}$/.test(pin)) return showErr('PIN ต้องเป็นตัวเลข 4 หลัก');
 
       const btn = $('btnSubmit');
       const originalText = btn.textContent;

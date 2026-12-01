@@ -256,7 +256,7 @@
       document.getElementById('fullName').textContent = p.fullName;
       document.getElementById('package').textContent = p.package || '-';
       document.getElementById('status').textContent = p.status;
-      document.getElementById('expiryDate').textContent = p.expiryDate || '-';
+      document.getElementById('expiryDate').textContent = p.expiryDate === '9999-12-31' ? 'ไม่มีวันหมดอายุ' : (p.expiryDate || '-');
       document.getElementById('checkInCount').textContent = p.checkInCount || 0;
       document.getElementById('referralCode').textContent = p.referralCode || '-';
       document.getElementById('phone').textContent = p.phone || '-';

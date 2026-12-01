@@ -52,6 +52,8 @@ exports.getCheckinStats = onCall(async (request) => {
         memberVisits: 0,     // scans, including the same member returning later
         memberPeople: 0,     // distinct members, filled in from memberNames below
         dayPass: 0,          // heads, not transactions — a 2-person sale counts 2
+        punch: 0,            // บัตรเหมาจ่าย — วันละครั้งต่อบัตรอยู่แล้ว จึงนับเป็นคนได้เลย
+        newMembers: [],      // สมัครสมาชิกรายเดือนใหม่วันนั้น
         total: 0
       };
       orderedKeys.push(key);
@@ -71,9 +73,20 @@ exports.getCheckinStats = onCall(async (request) => {
       .where('timestamp', '>=', startDate)
       .where('timestamp', '<=', endDate)
       .get();
+    // Staff accounts check in like anyone else, but they're not customers
+    // arriving. Older logs carry only a name, so match on that too.
+    const staffSnap = await db.collection('members').where('staff', '==', true).get();
+    const staffIds = new Set(staffSnap.docs.map((d) => d.id));
+    const staffNames = new Set(staffSnap.docs.map((d) => (d.data().fullName || '').toString().trim()));
     logSnap.forEach((doc) => {
       const c = doc.data();
       if (!c.timestamp || c.status !== 'SUCCESS') return;
+      if (c.kind === 'punch') {
+        const pk = gymDayKey_(c.timestamp.toDate());
+        if (buckets[pk]) { buckets[pk].punch++; byHour[gymHour_(c.timestamp.toDate())]++; }
+        return;
+      }
+      if (staffIds.has(c.memberDocId) || staffNames.has((c.name || '').toString().trim())) return;
       const when = c.timestamp.toDate();
       const key = gymDayKey_(when);
       if (!buckets[key]) return;
@@ -110,19 +123,31 @@ exports.getCheckinStats = onCall(async (request) => {
       }
     });
 
+    // 3) Who signed up that day — by when the member record was created, which
+    //    is the moment of signing up, not the start date staff may back-date.
+    const allMembers = await db.collection('members').get();
+    allMembers.forEach((doc) => {
+      const m = doc.data();
+      if (m.staff === true || m.expiryDate === '9999-12-31' || !m.createdAt || !m.createdAt.toDate) return;
+      const ck = gymDayKey_(m.createdAt.toDate());
+      if (buckets[ck]) buckets[ck].newMembers.push({ name: m.fullName, package: m.package || '', phone: m.phone || '' });
+    });
+
     const breakdown = orderedKeys.map((k) => {
       const b = buckets[k];
       b.memberPeople = memberNames[k].size;
-      b.total = b.memberPeople + b.dayPass;
+      b.total = b.memberPeople + b.dayPass + b.punch;
       return b;
     });
 
-    let totalMemberVisits = 0, totalDayPass = 0, totalPeople = 0;
+    let totalMemberVisits = 0, totalDayPass = 0, totalPeople = 0, totalPunch = 0, totalNewMembers = 0;
     let busiest = { date: '', total: 0 };
     let activeDays = 0;
     breakdown.forEach((b) => {
       totalMemberVisits += b.memberVisits;
       totalDayPass += b.dayPass;
+      totalPunch += b.punch;
+      totalNewMembers += b.newMembers.length;
       totalPeople += b.total;
       if (b.total > 0) activeDays++;
       if (b.total > busiest.total) busiest = { date: b.date, total: b.total };
@@ -156,6 +181,8 @@ exports.getCheckinStats = onCall(async (request) => {
         memberVisits: totalMemberVisits,
         memberPeople: uniqueMembersInRange.size,
         dayPass: totalDayPass,
+        punch: totalPunch,
+        newMembers: totalNewMembers,
         totalPeople,
         activeDays,
         daysInRange: orderedKeys.length,
@@ -167,8 +194,9 @@ exports.getCheckinStats = onCall(async (request) => {
       },
       checkedInTodayIds: todayIds,
       today: todayBucket
-        ? { date: today, memberVisits: todayBucket.memberVisits, memberPeople: memberNames[today].size, dayPass: todayBucket.dayPass, total: memberNames[today].size + todayBucket.dayPass }
-        : { date: today, memberVisits: 0, memberPeople: 0, dayPass: 0, total: 0 }
+        ? { date: today, memberVisits: todayBucket.memberVisits, memberPeople: memberNames[today].size, dayPass: todayBucket.dayPass,
+            punch: todayBucket.punch, newMembers: todayBucket.newMembers, total: todayBucket.total }
+        : { date: today, memberVisits: 0, memberPeople: 0, dayPass: 0, punch: 0, newMembers: [], total: 0 }
     };
   } catch (e) {
     return { error: e.toString(), breakdown: [], byHour: new Array(24).fill(0), totals: {}, today: null };

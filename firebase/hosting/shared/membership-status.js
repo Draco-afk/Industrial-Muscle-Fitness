@@ -16,14 +16,33 @@ export function gymToday() {
   return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+// A staff account (the counter's "ADMIN" member, say) is stored with this
+// expiry so every date check lets it through; see util/dates.js on the server.
+export const NO_EXPIRY = '9999-12-31';
+export const isStaff = (m) => !!m && (m.staff === true || m.expiryDate === NO_EXPIRY);
+
+/** The expiry as a person should read it — never "31/12/9999". */
+export function expiryText(m) {
+  return isStaff(m) ? 'ไม่มีวันหมดอายุ' : ((m && m.expiryDate) || '-');
+}
+
 /**
  * @returns {{state:'expired'|'expiring'|'suspended'|'active'|'unknown',
- *            days:number, label:string, badgeClass:string, cardClass:string}}
+ *            days:number, label:string, badgeClass:string, cardClass:string,
+ *            staff?:boolean}}
  *   `days` is days until expiry; negative means that many days overdue.
+ *   A staff account reads as active, with `staff` set for anything that
+ *   wants to label it differently.
  */
 export function membershipState(member, warnWithinDays = 7) {
   const status = (member && member.status) || '';
   const expiry = (member && member.expiryDate) || '';
+
+  if (isStaff(member) && status !== 'Suspended') {
+    return { state: 'active', days: Infinity, label: 'บัญชีพนักงาน · ไม่มีวันหมดอายุ', staff: true,
+      badgeClass: 'badge badge-other',
+      cardClass: 'bg-black/40 border border-gray-800' };
+  }
 
   if (status === 'Suspended') {
     return { state: 'suspended', days: 0, label: 'Suspended',

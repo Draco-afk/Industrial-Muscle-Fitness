@@ -24,7 +24,20 @@
     <div class="panel rounded-2xl p-5 mb-6">
       <h3 class="text-xs uppercase tracking-widest text-gray-500 mb-3">ต่ออายุสมาชิก</h3>
       <div class="grid md:grid-cols-3 gap-3 mb-3">
-        <select id="pickMember" class="bg-black border border-gray-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-red-500"><option value="">เลือกสมาชิก...</option></select>
+        <!-- Typed search rather than a <select>: with sixty-plus members,
+             scrolling a native dropdown for one name was the slow part of
+             every renewal. The chosen docId lands in the hidden #pickMember. -->
+        <div class="relative" id="memberPicker">
+          <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-gray-600 text-xs pointer-events-none"></i>
+          <input id="memberSearch" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="พิมพ์ชื่อ ชื่อเล่น หรือเบอร์โทร..."
+                 class="w-full bg-black border border-gray-800 rounded-lg pl-8 pr-8 py-2 text-sm outline-none focus:border-red-500">
+          <button type="button" id="memberClear" title="ล้าง"
+                  class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white px-1"><i class="fa-solid fa-xmark"></i></button>
+          <input type="hidden" id="pickMember">
+          <div id="memberResults"
+               class="hidden absolute z-30 left-0 right-0 mt-1 max-h-80 overflow-y-auto bg-[#0b0b0b] border border-gray-700 rounded-lg shadow-2xl"></div>
+        </div>
         <select id="pickPackage" class="bg-black border border-gray-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-red-500"><option value="">เลือกแพ็กเกจ...</option></select>
         <select id="payMethod" class="bg-black border border-gray-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-red-500">
           <option value="cash">เงินสด</option>
@@ -78,6 +91,7 @@
     import { openReceiptWindow, offerReceiptPrint } from '../shared/receipt.js';
     import { initSlipScanner } from '../shared/slip-scanner.js';
     import { showPaymentQr } from '../shared/payment-qr.js';
+    import { membershipState } from '../shared/membership-status.js';
 
     let resetSlipDrop = () => {};
 
@@ -106,13 +120,164 @@
       });
       document.getElementById('qrData').addEventListener('input', syncSlipHint);
       syncSlipHint();
+      initMemberPicker();
       await Promise.all([loadMembers(), loadPackages(), loadLogs()]);
     });
 
+    /* ---------------------------------------------------- ค้นหาสมาชิก */
+    let members = [];
+    let matches = [];
+    let hi = -1;           // row the arrow keys are on
+    // Enough to show the whole membership today, so focusing an empty box still
+    // works like the old dropdown; the cap is only for when the gym grows.
+    const MAX_ROWS = 100;
+    const THAI_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+      'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+
     async function loadMembers() {
-      const members = await callServer('getMemberList');
-      document.getElementById('pickMember').innerHTML = '<option value="">เลือกสมาชิก...</option>' +
-        members.map((m) => `<option value="${m.docId}">${escapeHtml(m.fullName)} (${escapeHtml(m.phone)})</option>`).join('');
+      members = await callServer('getMemberList');
+    }
+
+    // Spaces are dropped so "สม ชาย" and "สมชาย" find the same person.
+    const norm = (s) => (s || '').toString().toLowerCase().replace(/\s+/g, '');
+
+    function findMembers(query) {
+      const text = norm(query);
+      if (!text) return members;
+      // Phone numbers get typed with dashes or spaces; compare digits only.
+      const digits = query.replace(/\D/g, '');
+      return members
+        .map((m) => {
+          const at = norm(m.fullName).indexOf(text);
+          const phoneHit = digits.length >= 3 && (m.phone || '').replace(/\D/g, '').includes(digits);
+          if (at < 0 && !phoneHit) return null;
+          return { m, rank: at === 0 ? 0 : at > 0 ? 1 : 2 };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.rank - b.rank)
+        .map((x) => x.m);
+    }
+
+    // "12 ต.ค. 69" — the short Buddhist-year form the counter staff read.
+    function thaiShort(iso) {
+      if (!iso) return '';
+      const [y, mo, d] = iso.split('-').map(Number);
+      return `${d} ${THAI_MONTHS[mo - 1]} ${String(y + 543).slice(-2)}`;
+    }
+
+    function stateBadge(m) {
+      const st = membershipState(m);
+      // For a live membership the useful fact at renewal time is how far it
+      // runs, not the word "Active".
+      const label = st.state === 'active' && !st.staff ? `ถึง ${thaiShort(m.expiryDate)}` : st.label;
+      return `<span class="${st.badgeClass} whitespace-nowrap shrink-0">${escapeHtml(label)}</span>`;
+    }
+
+    function renderResults() {
+      const box = document.getElementById('memberResults');
+      const q = document.getElementById('memberSearch').value.trim();
+      if (!members.length) {
+        box.innerHTML = '<div class="px-3 py-3 text-sm text-gray-500">กำลังโหลดรายชื่อสมาชิก...</div>';
+      } else if (!matches.length) {
+        box.innerHTML = `<div class="px-3 py-3 text-sm text-gray-500">ไม่พบสมาชิกที่ตรงกับ "${escapeHtml(q)}"</div>`;
+      } else {
+        box.innerHTML = matches.slice(0, MAX_ROWS).map((m, i) => `
+          <div data-i="${i}" class="px-3 py-2 cursor-pointer flex items-center justify-between gap-3
+                                    ${i === hi ? 'bg-red-600/25' : 'hover:bg-white/5'}">
+            <div class="min-w-0">
+              <div class="text-sm truncate">${escapeHtml(m.fullName)}</div>
+              <div class="text-[11px] text-gray-500 font-mono">${escapeHtml(m.phone)}</div>
+            </div>
+            ${stateBadge(m)}
+          </div>`).join('')
+          + (matches.length > MAX_ROWS
+            ? `<div class="px-3 py-2 text-[11px] text-gray-600">แสดง ${MAX_ROWS} จาก ${matches.length} คน พิมพ์เพิ่มเพื่อให้แคบลง</div>`
+            : '');
+      }
+      box.classList.remove('hidden');
+      const row = box.querySelector(`[data-i="${hi}"]`);
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }
+
+    function closeResults() {
+      document.getElementById('memberResults').classList.add('hidden');
+      hi = -1;
+    }
+
+    function chooseMember(m) {
+      document.getElementById('pickMember').value = m.docId;
+      document.getElementById('memberSearch').value = `${m.fullName} (${m.phone})`;
+      document.getElementById('memberClear').classList.remove('hidden');
+      closeResults();
+      document.getElementById('pickPackage').focus(); // the next thing to pick
+    }
+
+    function clearMember() {
+      document.getElementById('pickMember').value = '';
+      document.getElementById('memberSearch').value = '';
+      document.getElementById('memberClear').classList.add('hidden');
+    }
+
+    function initMemberPicker() {
+      const input = document.getElementById('memberSearch');
+      const box = document.getElementById('memberResults');
+
+      input.addEventListener('input', () => {
+        // Editing the text un-picks whoever was chosen, so the box never shows
+        // one name while the renewal goes to another.
+        document.getElementById('pickMember').value = '';
+        document.getElementById('memberClear').classList.toggle('hidden', !input.value);
+        matches = findMembers(input.value.trim());
+        hi = matches.length ? 0 : -1; // Enter takes the top match
+        renderResults();
+      });
+
+      input.addEventListener('focus', () => {
+        const picked = document.getElementById('pickMember').value;
+        // With someone already chosen, select the text so typing replaces it,
+        // and open the full list with them highlighted.
+        matches = picked ? members : findMembers(input.value.trim());
+        hi = picked ? matches.findIndex((m) => m.docId === picked) : (matches.length ? 0 : -1);
+        if (picked) input.select();
+        renderResults();
+      });
+
+      // A mouse click focuses on mousedown and then drops the caret on mouseup,
+      // which would undo the select() above. Swallow that one mouseup.
+      let keepSelection = false;
+      input.addEventListener('mousedown', () => { keepSelection = document.activeElement !== input; });
+      input.addEventListener('mouseup', (e) => { if (keepSelection) { e.preventDefault(); keepSelection = false; } });
+
+      input.addEventListener('blur', closeResults);
+
+      input.addEventListener('keydown', (e) => {
+        const open = !box.classList.contains('hidden');
+        const shown = Math.min(matches.length, MAX_ROWS);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!open) { matches = findMembers(input.value.trim()); hi = -1; }
+          if (!shown) return renderResults();
+          hi = e.key === 'ArrowDown' ? Math.min(hi + 1, shown - 1) : Math.max(hi - 1, 0);
+          renderResults();
+        } else if (e.key === 'Enter') {
+          if (open && hi >= 0 && matches[hi]) { e.preventDefault(); chooseMember(matches[hi]); }
+        } else if (e.key === 'Escape') {
+          closeResults();
+        }
+      });
+
+      // mousedown rather than click: a click would blur the input first, which
+      // closes the list before the click ever lands on a row.
+      box.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const row = e.target.closest('[data-i]');
+        if (row) chooseMember(matches[Number(row.dataset.i)]);
+      });
+
+      document.getElementById('memberClear').addEventListener('click', () => {
+        clearMember();
+        input.focus();
+      });
     }
 
     async function loadPackages() {
@@ -171,6 +336,9 @@
         couponCode: document.getElementById('couponCode').value.trim(),
         slipConfirmed: transferConfirmed
       };
+      if (!payload.memberDocId && document.getElementById('memberSearch').value.trim()) {
+        return showErr('พิมพ์ค้นหาแล้ว แต่ยังไม่ได้เลือก — กดชื่อสมาชิกในรายการที่ขึ้นมา');
+      }
       if (!payload.memberDocId || !payload.package) return showErr('กรุณาเลือกสมาชิกและแพ็กเกจ');
       if (payload.paymentMethod === 'transfer' && !payload.qrData && !transferConfirmed) {
         return showErr('กรุณาแนบสลิปโอนเงิน หรือกดปุ่ม "ยืนยันว่าลูกค้าโอนเงินแล้ว"');
@@ -187,7 +355,10 @@
           document.getElementById('renewErr').classList.add('hidden');
           resetSlipDrop();
           setTransferConfirmed(false);   // never carries over to the next customer
-          await loadLogs();
+          // The next renewal is a different person; and the list's expiry
+          // badges are stale for the one just renewed until it reloads.
+          clearMember();
+          await Promise.all([loadLogs(), loadMembers()]);
           await offerReceiptPrint(callServer, 'generateReceiptPDF', res.receiptNo);
         } else {
           showErr(res.message);

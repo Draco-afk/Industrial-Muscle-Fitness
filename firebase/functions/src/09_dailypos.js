@@ -4,10 +4,11 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db, FieldValue } = require('./util/admin');
-const { requireAuth, authOrNull } = require('./util/authGuard');
+const { requireAuth, authOrNull, ADMIN_OR_KIOSK, isKiosk_ } = require('./util/authGuard');
 const { logAudit_ } = require('./util/auditLog');
 const { getNextReceiptNumber_ } = require('./util/receiptNumber');
 const config = require('./00_config');
+const { resolvePunchItems_, creditPunchCards_, reversePunchItems_ } = require('./20_punch');
 
 function isDayPassItemName_(itemName) {
   return (itemName || '').toString().indexOf('ค่าเข้าใช้บริการฟิตเนสรายวัน') !== -1;
@@ -206,11 +207,58 @@ exports.deleteExpense = onCall(async (request) => {
 
 // ---- Daily POS sale ----
 
+/**
+ * A kiosk sale, rebuilt from the request with the gym's own prices.
+ *
+ * At the counter, staff may type a price — a regular gets a deal, an item is
+ * marked down — so the POS sends prices and the server takes them. The cabinet
+ * has no such discretion, so for it every price is looked up here, and the
+ * discount, coupon, trainer-fee and slipConfirmed fields are simply not
+ * carried over. A kiosk token taken off the machine can still only buy what
+ * is on sale, at what it costs.
+ */
+async function kioskSaleData_(data) {
+  const prices = await getDailyPassPrices_();
+  const dayPassItems = (Array.isArray(data.dayPassItems) ? data.dayPassItems : []).map((dp) => {
+    const type = dp.type === 'student' ? 'student' : 'adult';
+    return { type, qty: Math.min(Math.max(parseInt(dp.qty, 10) || 0, 0), 10), price: prices[type] };
+  });
+
+  const products = await db.collection('products').get();
+  const byName = new Map(products.docs.map((d) => [d.data().name, d.data()]));
+  const items = [];
+  for (const it of (Array.isArray(data.items) ? data.items : [])) {
+    const p = byName.get(it.name);
+    if (!p || (p.status || 'Active') !== 'Active') return { error: `❌ ไม่มีสินค้า "${it.name}" วางขาย` };
+    items.push({ name: p.name, price: p.price || 0, qty: Math.min(Math.max(parseInt(it.qty, 10) || 1, 1), 50) });
+  }
+
+  return {
+    data: {
+      customerName: String(data.customerName || '').trim().slice(0, 40) || 'ลูกค้าหน้าตู้บริการตนเอง',
+      phone: '',
+      dayPassItems,
+      items,
+      trainerFees: [],
+      couponCode: '',
+      manualDiscountType: '',
+      manualDiscountValue: 0,
+      paymentMethod: data.paymentMethod === 'transfer' ? 'transfer' : 'cash',
+      qrData: data.qrData
+    }
+  };
+}
+
 exports.processDailyPayment = onCall(async (request) => {
-  const authCtx = authOrNull(request, 'admin');
+  const authCtx = authOrNull(request, ADMIN_OR_KIOSK);
   if (!authCtx) return { success: false, message: 'Session หมดอายุ กรุณา Login ใหม่' };
-  const data = request.data || {};
+  let data = request.data || {};
   try {
+    if (isKiosk_(authCtx)) {
+      const k = await kioskSaleData_(data);
+      if (k.error) return { success: false, message: k.error };
+      data = k.data;
+    }
     const name = (data.customerName || '').toString().trim();
     if (!name) return { success: false, message: 'กรุณากรอกชื่อลูกค้า' };
 
@@ -231,8 +279,17 @@ exports.processDailyPayment = onCall(async (request) => {
     }
 
     let productSubtotal = 0;
+    // บัตรเหมาจ่ายราคามาจากแพ็กเกจที่เจ้าของตั้ง ไม่ใช่ราคาที่หน้าเคาน์เตอร์ส่งมา
+    const punchRaw = (Array.isArray(data.items) ? data.items : []).filter((it) => it && it.punch);
+    if (punchRaw.length) {
+      if (isKiosk_(authCtx)) return { success: false, message: '❌ ตู้ขายบัตรเหมาจ่ายไม่ได้ กรุณาซื้อที่เคาน์เตอร์' };
+      const r = await resolvePunchItems_(punchRaw);
+      if (r.error) return { success: false, message: r.error };
+      r.items.forEach((pi) => { items.push(pi); productSubtotal += pi.price; });
+    }
     if (data.items && data.items.length > 0) {
       for (const it of data.items) {
+        if (it && it.punch) continue;
         const p = parseFloat(it.price) || 0;
         const q = parseInt(it.qty, 10) || 1;
         if (p > 0 && q > 0) { items.push({ name: it.name, price: p, qty: q }); productSubtotal += p * q; }
@@ -279,7 +336,7 @@ exports.processDailyPayment = onCall(async (request) => {
     // Stock check before committing the sale (skip day-pass line items, which aren't tracked products).
     const stockDeductions = [];
     for (const item of items) {
-      if (isDayPassItemName_(item.name)) continue;
+      if (isDayPassItemName_(item.name) || item.punchVisits) continue;
       const prodSnap = await db.collection('products').where('name', '==', item.name).limit(1).get();
       if (prodSnap.empty) continue;
       const prodDoc = prodSnap.docs[0];
@@ -295,6 +352,9 @@ exports.processDailyPayment = onCall(async (request) => {
     if (!proof.ok) return { success: false, message: proof.message };
 
     const receiptNo = await getNextReceiptNumber_();
+    // Every check has passed; only now do the visits land on the cards, so a
+    // refused bill can't leave free visits behind.
+    await creditPunchCards_(items, receiptNo);
     const phone = (data.phone || '').toString().trim();
     const paymentMethod = data.paymentMethod === 'transfer' ? 'โอนเงิน' : 'เงินสด';
     await db.collection('dailyPayments').add({
@@ -392,9 +452,13 @@ exports.voidDailyPayment = onCall(async (request) => {
       }
     } catch (e3) { /* don't fail the refund if stock restore fails */ }
 
+    // Money back means the visits it bought go back too.
+    let punchNotes = [];
+    try { punchNotes = await reversePunchItems_(d.itemsJson ? JSON.parse(d.itemsJson) : []); } catch (e4) { /* reported below if any */ }
+
     await clearRevenueOverrideForDate_(toOverrideDateKey_(d.timestamp), authCtx.token.adminRole || authCtx.uid, `ยกเลิก/คืนเงินใบเสร็จ ${receiptNo}`);
-    await logAudit_(authCtx.token.adminRole || authCtx.uid, 'VOID_DAILY_PAYMENT', d.customerName, `ยกเลิก/คืนเงินใบเสร็จ ${receiptNo} ยอด ${d.amount} บาท เหตุผล: ${reason || '-'}`);
-    return { success: true, message: `🟢 ยกเลิก/คืนเงินใบเสร็จ ${receiptNo} เรียบร้อยแล้ว` };
+    await logAudit_(authCtx.token.adminRole || authCtx.uid, 'VOID_DAILY_PAYMENT', d.customerName, `ยกเลิก/คืนเงินใบเสร็จ ${receiptNo} ยอด ${d.amount} บาท เหตุผล: ${reason || '-'}${punchNotes.length ? ' · ' + punchNotes.join(' · ') : ''}`);
+    return { success: true, message: `🟢 ยกเลิก/คืนเงินใบเสร็จ ${receiptNo} เรียบร้อยแล้ว${punchNotes.map((n) => '\n⚠️ ' + n).join('')}` };
   } catch (e) {
     return { success: false, message: e.toString() };
   }
@@ -410,6 +474,11 @@ exports.deleteDailyPaymentLog = onCall(async (request) => {
     const doc = snap.docs[0];
     const custName = doc.data().customerName;
     const billDate = toOverrideDateKey_(doc.data().timestamp);
+    // A bill deleted (not voided) still sold visits; take them back unless a
+    // void already did.
+    if (doc.data().refundStatus !== 'Refunded') {
+      try { await reversePunchItems_(doc.data().itemsJson ? JSON.parse(doc.data().itemsJson) : []); } catch (e2) { /* deletion proceeds */ }
+    }
     await doc.ref.delete();
     await clearRevenueOverrideForDate_(billDate, authCtx.token.adminRole || authCtx.uid, `ลบบิลรายวัน ใบเสร็จ ${receiptNo}`);
     await logAudit_(authCtx.token.adminRole || authCtx.uid, 'DELETE_DAILY_PAYMENT', custName, `ลบรายการชำระเงินรายวัน ใบเสร็จ: ${receiptNo}`);

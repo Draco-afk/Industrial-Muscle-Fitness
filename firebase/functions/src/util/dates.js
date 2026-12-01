@@ -121,8 +121,24 @@ function gymDayLabel_(date) {
     + (y === todayKey.slice(0, 4) ? '' : ` ${(parseInt(y, 10) + 543) % 100}`);
 }
 
+/** "yyyy-MM-dd" shifted by whole months — same rule as the client's addMonths. */
+function addMonthsKey_(key, n) {
+  const d = new Date(`${key}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// ---- บัญชีพนักงาน ----
+// A staff account (the "ADMIN" member the counter uses, say) never expires and
+// is not a customer. Its expiry is stored as this far-off date rather than left
+// blank, so every existing expiry check — check-in, auto-expire, the reminder
+// jobs — already lets it through without having to know about staff at all.
+// The `staff` flag is what keeps it out of the member counts.
+const NO_EXPIRY = '9999-12-31';
+const isStaff_ = (m) => !!m && (m.staff === true || m.expiryDate === NO_EXPIRY);
+
 module.exports = {
-  daysUntil_, isBirthdayMonth_, isExpired_, toDateKey_,
+  daysUntil_, isBirthdayMonth_, isExpired_, toDateKey_, addMonthsKey_,
   GYM_OFFSET_MS, gymDayKey_, gymTimeStr_, gymTimeHM_, gymMinutesOfDay_,
-  gymDateThai_, gymDayLabel_
+  gymDateThai_, gymDayLabel_, NO_EXPIRY, isStaff_
 };

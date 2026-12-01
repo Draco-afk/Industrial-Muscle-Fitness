@@ -51,32 +51,56 @@ async function clearFailedAttempts_(key) {
 
 // ---- Admin login (ported from loginAdmin) ----
 
+/** Username + password against the admins collection, with the lockout. */
+async function verifyAdmin_(user, pass) {
+  const rl = await checkRateLimit_('admin_' + user);
+  if (rl.locked) {
+    return { message: `🔒 บัญชีถูกล็อกชั่วคราวจากการกรอกผิดหลายครั้ง กรุณาลองใหม่ในอีก ${rl.remainMin} นาที` };
+  }
+  const snap = await db.collection('admins').where('username', '==', user).limit(1).get();
+  if (snap.empty || snap.docs[0].data().passwordHash !== hashPassword_(String(pass || ''))) {
+    await recordFailedAttempt_('admin_' + user);
+    return { message: 'Username หรือ Password ไม่ถูกต้อง' };
+  }
+  await clearFailedAttempts_('admin_' + user);
+  return { doc: snap.docs[0], adminData: snap.docs[0].data() };
+}
+
 exports.loginAdmin = onCall(async (request) => {
   const { user, pass } = request.data || {};
   try {
-    const rl = await checkRateLimit_('admin_' + user);
-    if (rl.locked) {
-      return { success: false, message: `🔒 บัญชีถูกล็อกชั่วคราวจากการกรอกผิดหลายครั้ง กรุณาลองใหม่ในอีก ${rl.remainMin} นาที` };
-    }
-
-    const snap = await db.collection('admins').where('username', '==', user).limit(1).get();
-    if (snap.empty) {
-      await recordFailedAttempt_('admin_' + user);
-      return { success: false, message: 'Username หรือ Password ไม่ถูกต้อง' };
-    }
-    const doc = snap.docs[0];
-    const adminData = doc.data();
-    const hashedInput = hashPassword_(pass);
-    if (adminData.passwordHash !== hashedInput) {
-      await recordFailedAttempt_('admin_' + user);
-      return { success: false, message: 'Username หรือ Password ไม่ถูกต้อง' };
-    }
-
-    await clearFailedAttempts_('admin_' + user);
+    const v = await verifyAdmin_(user, pass);
+    if (!v.doc) return { success: false, message: v.message };
+    const { doc, adminData } = v;
     const role = adminData.role || 'Admin Staff';
     const token = await auth.createCustomToken(doc.id, { role: 'admin', adminRole: role });
     await logAudit_(user, 'LOGIN', user, 'เข้าสู่ระบบสำเร็จ');
     return { success: true, token, role };
+  } catch (e) {
+    return { success: false, message: e.toString() };
+  }
+});
+
+// ---- Kiosk login ----
+//
+// Someone with an admin account sets the cabinet up, but what the cabinet
+// keeps is not their admin session. It gets a 'kiosk' token: check-in by
+// phone, the day-pass/shop sale, renew and sign up by slip — the handful of
+// functions that accept ADMIN_OR_KIOSK — and nothing else. If someone gets
+// past the kiosk browser, that is all they find; no member list, no reports,
+// no settings, no admin pages.
+exports.loginKiosk = onCall(async (request) => {
+  const { user, pass } = request.data || {};
+  try {
+    const v = await verifyAdmin_(user, pass);
+    if (!v.doc) return { success: false, message: v.message };
+    // The uid ties each cabinet session back to whoever set it up, and the
+    // label is what the audit log shows against kiosk check-ins and sales.
+    const token = await auth.createCustomToken('kiosk-' + v.doc.id, {
+      role: 'kiosk', adminRole: `ตู้บริการตนเอง (ตั้งโดย ${user})`
+    });
+    await logAudit_(user, 'KIOSK_LOGIN', user, 'เปิดตู้บริการตนเองด้วยบัญชีนี้');
+    return { success: true, token };
   } catch (e) {
     return { success: false, message: e.toString() };
   }

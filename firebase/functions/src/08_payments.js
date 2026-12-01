@@ -5,10 +5,10 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db, FieldValue } = require('./util/admin');
-const { authOrNull, requireAuth } = require('./util/authGuard');
+const { authOrNull, requireAuth, ADMIN_OR_KIOSK, isKiosk_ } = require('./util/authGuard');
 const { logAudit_ } = require('./util/auditLog');
 const { getNextReceiptNumber_ } = require('./util/receiptNumber');
-const { isBirthdayMonth_ } = require('./util/dates');
+const { isBirthdayMonth_, isStaff_ } = require('./util/dates');
 
 async function getPackageInfo_(packageName) {
   if (!packageName) return null;
@@ -28,10 +28,24 @@ async function computeBirthdayDiscount_(amount) {
 }
 
 exports.processRenewalPayment = onCall(async (request) => {
-  const authCtx = authOrNull(request, 'admin');
+  const authCtx = authOrNull(request, ADMIN_OR_KIOSK);
   if (!authCtx) return { success: false, message: 'Session หมดอายุ กรุณา Login ใหม่' };
-  const data = request.data || {};
+  let data = request.data || {};
   try {
+    if (isKiosk_(authCtx)) {
+      // The cabinet takes renewals by scanned slip only. "Cash" here would be
+      // a renewal with no money behind it, and slipConfirmed is a staff
+      // member's word, which a machine can't give.
+      if (data.paymentMethod !== 'transfer') {
+        return { success: false, message: '❌ ต่ออายุที่ตู้ได้เฉพาะการสแกนจ่าย' };
+      }
+      data = { memberDocId: data.memberDocId, package: data.package, paymentMethod: 'transfer', qrData: data.qrData };
+      // An unknown package name prices at 0 further down — fine for staff
+      // fixing a typo at the counter, not for a request from the cabinet.
+      const pkg = await getPackageInfo_(data.package);
+      if (!pkg || (pkg.status || 'Active') !== 'Active') return { success: false, message: '❌ ไม่พบแพ็กเกจนี้ หรือแพ็กเกจปิดขายอยู่' };
+    }
+
     // Proof of payment. Three legitimate shapes, and one that isn't:
     //
     //   cash              - no slip exists to scan, so none is asked for. The
@@ -55,6 +69,9 @@ exports.processRenewalPayment = onCall(async (request) => {
     const memberSnap = await db.collection('members').doc(data.memberDocId).get();
     if (!memberSnap.exists) return { success: false, message: '❌ ไม่พบรายชื่อสมาชิกนี้ในระบบ' };
     const member = memberSnap.data();
+    // Adding a month to 9999-12-31 runs off the end of the calendar, and a
+    // staff account has nothing to renew anyway.
+    if (isStaff_(member)) return { success: false, message: '❌ บัญชีพนักงานไม่มีวันหมดอายุ ไม่ต้องต่ออายุ' };
 
     let baseDate = new Date();
     if (member.expiryDate) {
@@ -93,6 +110,7 @@ exports.processRenewalPayment = onCall(async (request) => {
     const paymentMethod = data.paymentMethod === 'transfer' ? 'โอนเงิน' : 'เงินสด';
     await db.collection('payments').add({
       timestamp: FieldValue.serverTimestamp(),
+      kind: 'renewal', memberDocId: memberSnap.id,
       memberName: member.fullName, package: data.package, qrData: inputQrData, newExpiryDate: newExpiryStr,
       receiptNo, amount: paidAmount, refundStatus: '', refundReason: '', refundedBy: '', refundedAt: '', paymentMethod,
       // Who vouched for the money, when no slip backs it up.

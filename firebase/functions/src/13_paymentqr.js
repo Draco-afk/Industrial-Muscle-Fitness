@@ -3,7 +3,7 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db } = require('./util/admin');
-const { requireAuth, authOrNull } = require('./util/authGuard');
+const { requireAuth, authOrNull, ADMIN_OR_KIOSK } = require('./util/authGuard');
 const { logAudit_ } = require('./util/auditLog');
 const { uploadBase64Image } = require('./util/upload');
 
@@ -22,7 +22,7 @@ exports.uploadPaymentQR = onCall(async (request) => {
 });
 
 exports.getPaymentQRInfo = onCall(async (request) => {
-  requireAuth(request, 'admin');
+  requireAuth(request, ADMIN_OR_KIOSK);
   const snap = await db.collection('config').doc('paymentQr').get();
   const d = snap.exists ? snap.data() : {};
   return { url: d.url || '', caption: d.caption || '' };

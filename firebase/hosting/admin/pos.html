@@ -41,6 +41,21 @@
           <i class="fa-solid fa-user-plus mr-2"></i>สมัครสมาชิกรายเดือนใหม่ (เพิ่มเป็นแพ็กเกจเสริมในบิลนี้)
         </button>
 
+        <!-- Punch cards: bought as a number of visits, never expire -->
+        <div class="panel rounded-2xl p-5 border border-purple-900/50">
+          <div class="flex justify-between items-center mb-1">
+            <p class="text-sm font-bold"><i class="fa-solid fa-ticket text-purple-400 mr-2"></i>แพ็กเกจเหมาจ่าย (ซื้อเป็นครั้ง ไม่มีวันหมดอายุ)</p>
+            <a href="settings.html" class="text-purple-300 hover:text-purple-200 text-xs font-bold"><i class="fa-solid fa-gear mr-1"></i>ตั้งแพ็กเกจ</a>
+          </div>
+          <p class="text-gray-500 text-[11px] mb-3">ใส่ชื่อและเบอร์ลูกค้าก่อน แล้วแตะแพ็กเกจ — ถ้าเป็นเบอร์เดิมจะเติมครั้งเข้าบัตรเดิม (ต่อรอบ)</p>
+          <div class="grid sm:grid-cols-2 gap-2 mb-2">
+            <input id="punchName" type="text" class="fld" placeholder="ชื่อลูกค้าเหมาจ่าย" autocomplete="off">
+            <input id="punchPhone" type="tel" inputmode="numeric" class="fld" placeholder="เบอร์โทร 08xxxxxxxx" autocomplete="off">
+          </div>
+          <p id="punchHint" class="text-[11px] mb-2 min-h-4"></p>
+          <div id="punchPkgGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+        </div>
+
         <!-- Customers -->
         <div class="panel rounded-2xl p-5">
           <div class="flex justify-between items-center mb-3">
@@ -176,7 +191,11 @@
 
       st = loadPosState();
       wireEvents();
-      await Promise.all([loadDayPassPrices(), loadProducts(), loadLogs()]);
+      // Arriving from the check-in page's "ต่อรอบ" button.
+      const q = new URLSearchParams(location.search);
+      if (q.get('punchPhone')) { $('punchName').value = q.get('punchName') || ''; $('punchPhone').value = q.get('punchPhone'); }
+      await Promise.all([loadDayPassPrices(), loadProducts(), loadLogs(), loadPunch()]);
+      punchHint();
       renderCustomers();
       renderAll();
     });
@@ -193,6 +212,7 @@
         if (!confirm('ล้างรายการทั้งหมดในบิลนี้?')) return;
         st = emptyPosState(); clearPosState(); renderCustomers(); renderAll();
       });
+      $('punchPhone').addEventListener('input', punchHint);
       $('priceStudent').addEventListener('input', renderAll);
       $('priceAdult').addEventListener('input', renderAll);
 
@@ -240,6 +260,54 @@
       grid.querySelectorAll('.prodTile').forEach((tile) => {
         tile.addEventListener('click', () => addToCart(active[parseInt(tile.dataset.i, 10)]));
       });
+    }
+
+    // ---- บัตรเหมาจ่าย ----
+    let punchPackages = [];
+    let punchCards = [];
+    const digits = (s) => (s || '').replace(/\D/g, '');
+
+    async function loadPunch() {
+      try {
+        [punchPackages, punchCards] = await Promise.all([callServer('getPunchPackageList'), callServer('getPunchCards')]);
+      } catch (e) { punchPackages = []; punchCards = []; }
+      const active = punchPackages.filter((p) => p.status !== 'Inactive');
+      $('punchPkgGrid').innerHTML = active.length
+        ? active.map((p, i) => `
+            <button class="prodTile" data-pp="${i}">
+              <p class="text-xs font-bold truncate">${escapeHtml(p.name)}</p>
+              <p class="text-purple-300 font-mono text-sm font-bold mt-1">${p.price.toLocaleString('th-TH')} ฿</p>
+              <p class="text-[10px] text-gray-500 mt-0.5">${p.visits} ครั้ง · ครั้งละ ${Math.round(p.price / p.visits)} ฿</p>
+            </button>`).join('')
+        : '<p class="text-gray-600 text-xs col-span-3 text-center py-3">ยังไม่มีแพ็กเกจเหมาจ่าย — ตั้งได้ที่หน้าตั้งค่า</p>';
+      $('punchPkgGrid').querySelectorAll('[data-pp]').forEach((b) => b.addEventListener('click', () => addPunch(active[+b.dataset.pp])));
+    }
+
+    // Tell the cashier whether this is a top-up of an existing card before they sell.
+    function punchHint() {
+      const phone = digits($('punchPhone').value);
+      const card = phone.length >= 9 ? punchCards.find((c) => c.phone === phone) : null;
+      const hint = $('punchHint');
+      if (card) {
+        if (!$('punchName').value.trim()) $('punchName').value = card.fullName;
+        hint.className = 'text-[11px] mb-2 text-purple-300';
+        hint.innerHTML = `<i class="fa-solid fa-rotate mr-1"></i>ลูกค้าเดิม: <b>${escapeHtml(card.fullName)}</b> เหลือ ${card.remaining}/${card.totalBought} ครั้ง — ซื้อแพ็กเกจแล้วจะเติมเข้าบัตรเดิม`;
+      } else {
+        hint.className = 'text-[11px] mb-2 text-gray-600';
+        hint.textContent = phone.length >= 9 ? 'ลูกค้าใหม่ — จะเปิดบัตรเหมาจ่ายใหม่ให้' : '';
+      }
+    }
+
+    function addPunch(p) {
+      const fullName = $('punchName').value.trim();
+      const phone = digits($('punchPhone').value);
+      if (!fullName) { alert('กรุณากรอกชื่อลูกค้าเหมาจ่ายก่อน'); return $('punchName').focus(); }
+      if (!/^\d{9,10}$/.test(phone)) { alert('กรุณากรอกเบอร์โทร 9–10 หลัก — ใช้ค้นหาตอนเช็คอินและต่อรอบ'); return $('punchPhone').focus(); }
+      st.cart.push({ name: `เหมาจ่าย: ${p.name} (${fullName})`, price: p.price, qty: 1,
+        punch: { packageId: p.docId, fullName, phone } });
+      // The bill needs a customer name; the punch buyer is the obvious one.
+      if (!st.customers.some((c) => c.name.trim())) { st.customers[0] = { name: fullName, phone }; renderCustomers(); }
+      persist(); renderAll();
     }
 
     function addToCart(p) {
@@ -351,9 +419,10 @@
               <p class="text-xs font-bold truncate">${escapeHtml(it.name)}</p>
               <p class="text-gray-500 text-[10px] font-mono">${it.price.toLocaleString('th-TH')} บาท/ชิ้น</p>
             </div>
+            ${it.punch ? '<span class="text-[10px] text-purple-300">บัตรเหมา</span>' : `
             <button class="stepBtn !w-6 !h-6 text-xs" data-cq="${idx}" data-delta="-1">−</button>
             <span class="w-4 text-center text-xs font-bold">${it.qty}</span>
-            <button class="stepBtn !w-6 !h-6 text-xs" data-cq="${idx}" data-delta="1">+</button>
+            <button class="stepBtn !w-6 !h-6 text-xs" data-cq="${idx}" data-delta="1">+</button>`}
             <span class="text-red-400 font-mono font-bold text-xs w-16 text-right">${line.toLocaleString('th-TH')}</span>
             <button class="text-gray-600 hover:text-red-400" data-crm="${idx}"><i class="fa-solid fa-xmark"></i></button>
           </div>`;
@@ -481,7 +550,8 @@
         renderAll();
         // The receipt matters to the customer standing there; refreshing stock
         // and the log doesn't, so let those catch up on their own.
-        Promise.all([loadProducts(), loadLogs()]).catch(() => { /* next load picks it up */ });
+        $('punchName').value = ''; $('punchPhone').value = ''; punchHint();
+        Promise.all([loadProducts(), loadLogs(), loadPunch()]).catch(() => { /* next load picks it up */ });
         await offerReceiptPrint(callServer, 'generateDailyReceiptPDF', res.receiptNo);
       } catch (e) {
         showErr(e.message || 'เกิดข้อผิดพลาด');

@@ -3,7 +3,7 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db, FieldValue } = require('./util/admin');
-const { requireAuth, authOrNull } = require('./util/authGuard');
+const { requireAuth, authOrNull, ADMIN_OR_KIOSK } = require('./util/authGuard');
 const { logAudit_ } = require('./util/auditLog');
 
 function genProductId_() {
@@ -11,7 +11,7 @@ function genProductId_() {
 }
 
 exports.getProductList = onCall(async (request) => {
-  requireAuth(request, 'admin');
+  requireAuth(request, ADMIN_OR_KIOSK);
   try {
     const snap = await db.collection('products').orderBy('createdAt', 'asc').get();
     return snap.docs.map((doc) => {

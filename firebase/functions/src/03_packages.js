@@ -4,12 +4,12 @@
 'use strict';
 const { onCall } = require('firebase-functions/v2/https');
 const { db } = require('./util/admin');
-const { requireAuth, authOrNull } = require('./util/authGuard');
+const { requireAuth, authOrNull, ADMIN_OR_KIOSK } = require('./util/authGuard');
 const { logAudit_ } = require('./util/auditLog');
 const config = require('./00_config');
 
 exports.getPackageList = onCall(async (request) => {
-  requireAuth(request, 'admin');
+  requireAuth(request, ADMIN_OR_KIOSK);
   try {
     const snap = await db.collection('packages').get();
     return snap.docs.map((doc) => {
@@ -96,7 +96,7 @@ exports.deletePackageData = onCall(async (request) => {
 });
 
 exports.getDailyPassPrices = onCall(async (request) => {
-  requireAuth(request, 'admin');
+  requireAuth(request, ADMIN_OR_KIOSK);
   const snap = await db.collection('config').doc('dailyPassPrices').get();
   const d = snap.exists ? snap.data() : {};
   return {

@@ -92,28 +92,6 @@
     .muted { color: var(--muted); }
     .center { text-align: center; }
 
-    /* ---- ตัวหนังสือวิ่ง ---- */
-    /* All three languages ride in the same band rather than following the
-       selected one: this is the notice a customer needs before they have
-       chosen a language, and the kiosk resets to Thai between customers. */
-    .marquee {
-      position: absolute; left: 0; right: 0; overflow: hidden; z-index: 4;
-      height: calc(var(--u) * 6.4); display: flex; align-items: center;
-      background: rgba(220, 38, 38, .12);
-    }
-    .marquee.top { top: 0; border-bottom: 1px solid rgba(220, 38, 38, .35); }
-    .marquee.bottom { bottom: 0; border-top: 1px solid rgba(220, 38, 38, .35); }
-    .marquee .track { display: flex; white-space: nowrap; will-change: transform; }
-    .marquee .track span { padding: 0 calc(var(--u) * 2.5); font-size: calc(var(--u) * 3.3);
-                           font-weight: 600; color: #fca5a5; }
-    .marquee .track b { color: rgba(252, 165, 165, .45); font-weight: 400; }
-    /* The track holds two identical halves, so shifting it by exactly half its
-       width lands back on an identical frame and the loop has no seam. */
-    .marquee.top .track { animation: mqRight 26s linear infinite; }
-    .marquee.bottom .track { animation: mqLeft 26s linear infinite; }
-    @keyframes mqLeft { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-    @keyframes mqRight { from { transform: translateX(-50%); } to { transform: translateX(0); } }
-
     /* ---- idle ---- */
     #idle { justify-content: center; align-items: center; cursor: pointer; text-align: center;
             padding: calc(var(--u) * 11) calc(var(--u) * 6); }
@@ -265,14 +243,15 @@
     .note:disabled { opacity: .25; cursor: not-allowed; }
     .note:active:not(:disabled) { background: var(--green); }
 
-    #demoTools { display: none; margin-top: calc(var(--u) * 6); gap: calc(var(--u) * 2);
-                 align-items: center; flex-wrap: wrap; justify-content: center;
-                 font-size: calc(var(--u) * 2.7); }
-    #frame.demo #demoTools { display: flex; }
-    #demoTools button { background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
-                        border-radius: 999px; padding: calc(var(--u) * 1.4) calc(var(--u) * 3);
-                        font-family: inherit; font-size: calc(var(--u) * 2.7); cursor: pointer; }
-    #demoTools button:active { background: var(--amber); color: #000; }
+    /* Coins sit in the top row and look like coins, so nobody has to read the
+       number to tell a 10-baht coin from a 10-baht-sized note. */
+    .note.coin { justify-self: center; width: calc(var(--u) * 17); aspect-ratio: 1; padding: 0;
+                 border-radius: 999px; color: #111; border-color: #e5e7eb;
+                 background: radial-gradient(circle at 35% 30%, #f3f4f6, #9ca3af); }
+    .note.coin.c10 { background: radial-gradient(circle, #e0b85a 0 54%, #cbd5e1 56%); }
+    .note.coin:active:not(:disabled) { transform: scale(.92); }
+    #payRefund { color: #4ade80; font-size: calc(var(--u) * 3.4); margin-bottom: calc(var(--u) * 3); }
+    #payRefund:empty { display: none; }
 
     .qrbox { background: #fff; border-radius: calc(var(--u) * 3); padding: calc(var(--u) * 3);
              display: grid; place-items: center; }
@@ -310,8 +289,6 @@
 
   <!-- ============ พักหน้าจอ ============ -->
   <section id="idle" class="screen on">
-    <div class="marquee top"><div class="track"></div></div>
-    <div class="marquee bottom"><div class="track"></div></div>
     <div class="logo">INDUSTRIAL<br><span>MUSCLE</span></div>
     <div class="sub">FITNESS</div>
     <div class="clock" id="clock">--:--</div>
@@ -321,15 +298,6 @@
       <button data-lang="th">ไทย</button>
       <button data-lang="en">English</button>
       <button data-lang="zh">中文</button>
-    </div>
-    <!-- Demo only. Lets the coin level be forced so the "cannot make change"
-         path can actually be shown, instead of only existing in the code. -->
-    <div id="demoTools">
-      <span class="muted">สาธิต · เหรียญในเครื่อง</span>
-      <button data-coins="full">เต็ม</button>
-      <button data-coins="low">เหลือน้อย</button>
-      <button data-coins="empty">หมด</button>
-      <span id="coinNow" class="muted"></span>
     </div>
   </section>
 
@@ -479,6 +447,11 @@
         <i class="fa-solid fa-circle-info"></i>
         <span data-i18n="dp.hint">นักเรียนและนักศึกษาแสดงบัตรที่เคาน์เตอร์เมื่อพนักงานขอตรวจ</span>
       </p>
+      <div id="dpMore" style="margin-top:calc(var(--u)*6)">
+        <div style="font-size:calc(var(--u)*4.4);font-weight:700" data-i18n="dp.more">ซื้อสินค้าเพิ่ม</div>
+        <p class="hint" style="margin-bottom:calc(var(--u)*3.5)" data-i18n="dp.moreHint">แตะเพื่อเพิ่ม · กดค้างเพื่อลด</p>
+        <div class="grid" id="dpProdGrid"></div>
+      </div>
     </div>
     <div class="foot">
       <div class="total"><div class="lb" data-i18n="total">ยอดรวม</div><div class="v" id="dpTotal">0</div></div>
@@ -521,6 +494,7 @@
         <div style="font-family:Urbanist;font-weight:900;font-size:calc(var(--u)*14)" id="payAmount">0</div>
         <div class="muted" style="font-size:calc(var(--u)*3.2)" id="payItems"></div>
       </div>
+      <div class="center" id="payRefund"></div>
       <button class="tile" id="payCashBtn">
         <div class="ic" style="background:rgba(34,197,94,.14);color:#4ade80"><i class="fa-solid fa-money-bill-wave"></i></div>
         <div><div class="t" data-i18n="pay.cash.t">เงินสด</div><div class="d" id="cashHint"></div></div>
@@ -535,7 +509,7 @@
   <!-- ============ จ่ายเงินสด ============ -->
   <section id="payCash" class="screen">
     <div class="topbar"><div class="ttl" data-i18n="cash.title">ใส่เงินสด</div>
-      <button class="btn-back" data-go="pay" data-i18n="btn.back">ย้อนกลับ</button></div>
+      <button class="btn-back" id="cashBack" data-i18n="btn.back">ย้อนกลับ</button></div>
     <div class="body">
       <div class="card" style="margin-bottom:calc(var(--u)*3.5)">
         <div class="row" style="margin-bottom:calc(var(--u)*2.5)">
@@ -616,6 +590,7 @@
         <div style="font-family:Urbanist;font-weight:900;font-size:calc(var(--u)*7)">ตั้งค่าตู้</div>
         <p class="hint" style="margin-top:calc(var(--u)*2)">
           ตู้ต้องเข้าสู่ระบบด้วยบัญชีผู้ดูแลหนึ่งครั้ง แล้วจะจำไว้ตลอด<br>
+          ตู้จะได้สิทธิ์เฉพาะงานหน้าตู้เท่านั้น ไม่ใช่สิทธิ์ผู้ดูแลเต็ม<br>
           หรือกดดูตัวอย่างเพื่อลองใช้งานโดยไม่บันทึกอะไรลงระบบจริง
         </p>
       </div>
@@ -629,7 +604,7 @@
 </div>
 
 <script type="module">
-import { callServer, auth, signInWithCustomToken, onAuthStateChanged } from '../shared/firebase-init.js';
+import { callServer, auth, signInWithCustomToken, onAuthStateChanged, signOut } from '../shared/firebase-init.js';
 import { membershipState } from '../shared/membership-status.js';
 import { gymToday, addMonths } from '../shared/gym-date.js';
 
@@ -657,6 +632,11 @@ const STR = {
     'res.ok': 'เช็คอินสำเร็จ', 'res.fail': 'เช็คอินไม่สำเร็จ',
     'res.visits': (n) => `เข้าใช้บริการครั้งที่ ${n}`,
     'res.until': (d) => `ใช้ได้ถึง ${d}`,
+    'res.staff': 'บัญชีพนักงาน · ไม่มีวันหมดอายุ',
+    'res.punchKind': 'บัตรเหมาจ่าย', 'res.punchLeft': (n) => `เหลืออีก ${n} ครั้ง`,
+    'res.punchLow': 'ใกล้หมดแล้ว ต่อรอบได้ที่เคาน์เตอร์',
+    'res.punchEmpty': 'บัตรเหมาจ่ายใช้ครบแล้ว กรุณาต่อรอบที่เคาน์เตอร์',
+    'res.punchAlready': (n) => `วันนี้เช็คอินไปแล้ว (เหลือ ${n} ครั้ง)`,
     'res.expiring': (n) => (n === 0 ? '⚠ หมดอายุวันนี้ — ติดต่อต่ออายุที่เคาน์เตอร์'
       : `⚠ เหลืออีก ${n} วัน — ติดต่อต่ออายุที่เคาน์เตอร์`),
     'res.callStaff': 'กรุณาเรียกพนักงาน',
@@ -689,6 +669,7 @@ const STR = {
     'dp.per': (p) => `${baht(p)} บาท / คน`,
     'dp.hint': 'นักเรียนและนักศึกษาแสดงบัตรที่เคาน์เตอร์เมื่อพนักงานขอตรวจ',
     'dp.sum': (a, s) => [a ? `ผู้ใหญ่ ${a}` : '', s ? `นักเรียน ${s}` : ''].filter(Boolean).join(' · '),
+    'dp.more': 'ซื้อสินค้าเพิ่ม', 'dp.moreHint': 'แตะเพื่อเพิ่ม · กดค้างเพื่อลด',
     total: 'ยอดรวม',
     'nick.title': 'ใส่ชื่อเล่น',
     'nick.hint': 'ใช้พิมพ์บนใบเสร็จและเรียกชื่อที่เคาน์เตอร์',
@@ -697,18 +678,19 @@ const STR = {
     'shop.title': 'ซื้อสินค้า', 'shop.items': (n) => `${n} ชิ้น`,
     'shop.left': (n) => `เหลือ ${n}`, 'shop.out': 'หมด', 'shop.empty': 'ยังไม่มีสินค้าให้ขาย',
     'pay.title': 'ชำระเงิน', 'pay.due': 'ยอดที่ต้องชำระ',
-    'pay.cash.t': 'เงินสด', 'pay.cash.d': 'รับแบงก์ 20 / 50 / 100 และเหรียญ',
+    'pay.cash.t': 'เงินสด', 'pay.cash.d': 'รับเหรียญ 1 / 5 / 10 และแบงก์ 20 / 50 / 100',
     'pay.cash.noCoins': 'เหรียญทอนไม่พอ ขณะนี้รับเฉพาะสแกนจ่าย',
     'pay.cash.satang': 'ยอดมีเศษสตางค์ ทอนเงินสดไม่ได้ กรุณาสแกนจ่าย',
     'pay.cash.tooBig': 'ยอดสูงเกินกว่าจะรับเป็นเงินสด กรุณาสแกนจ่าย',
     'pay.qr.t': 'สแกนจ่าย QR', 'pay.qr.d': 'พร้อมเพย์ ทุกธนาคาร',
     'cash.title': 'ใส่เงินสด', 'cash.got': 'รับมาแล้ว', 'cash.left': 'ยังขาดอีก',
-    'cash.insert': 'สอดแบงก์ที่ช่องด้านล่าง', 'cash.pay': 'ชำระเงิน',
-    'cash.dim': 'ปุ่มที่จางคือแบงก์ที่ตอนนี้ทอนไม่ได้',
+    'cash.insert': 'หยอดเหรียญหรือสอดแบงก์ที่ช่องด้านล่าง', 'cash.pay': 'ชำระเงิน',
+    'cash.dim': 'ปุ่มที่จางคือเงินที่ตอนนี้ทอนหรือคืนไม่ได้',
     'cash.exact': 'จ่ายพอดี ไม่มีเงินทอน',
     'cash.change': (amt, coins) => `เงินทอน ${baht(amt)} บาท  (${coins})`,
     'cash.cant': 'เหรียญทอนไม่พอ กรุณาเรียกพนักงาน',
-    'coin.10': (n) => `เหรียญ 10 x${n}`, 'coin.5': (n) => `เหรียญ 5 x${n}`,
+    'cash.refund': (amt) => `คืนเงิน ${baht(amt)} บาทแล้ว รับที่ถาดด้านล่าง`,
+    coin: (v, n) => `เหรียญ ${v} x${n}`,
     'done.change': (amt) => `รับเงินทอน ${baht(amt)} บาทที่ถาดด้านล่าง`,
     'qr.title': 'สแกนจ่าย', 'qr.done': 'โอนแล้ว',
     'qr.caption': 'สแกนแล้วโอนตามยอดด้านบน จากนั้นกดปุ่มด้านล่าง',
@@ -735,6 +717,11 @@ const STR = {
     'res.ok': 'Checked in', 'res.fail': 'Check-in failed',
     'res.visits': (n) => `Visit number ${n}`,
     'res.until': (d) => `Valid until ${d}`,
+    'res.staff': 'Staff account · never expires',
+    'res.punchKind': 'Visit pass', 'res.punchLeft': (n) => `${n} visit${n === 1 ? '' : 's'} left`,
+    'res.punchLow': 'Running low — top up at the counter',
+    'res.punchEmpty': 'Your visit pass is used up. Please top up at the counter.',
+    'res.punchAlready': (n) => `Already checked in today (${n} left)`,
     'res.expiring': (n) => (n === 0 ? '⚠ Expires today — please renew at the counter'
       : `⚠ ${n} day${n === 1 ? '' : 's'} left — please renew at the counter`),
     'res.callStaff': 'Please ask a staff member',
@@ -767,6 +754,7 @@ const STR = {
     'dp.per': (p) => `฿${baht(p)} per person`,
     'dp.hint': 'Students may be asked to show a student ID at the counter',
     'dp.sum': (a, s) => [a ? `Adult ${a}` : '', s ? `Student ${s}` : ''].filter(Boolean).join(' · '),
+    'dp.more': 'Add something from the shop', 'dp.moreHint': 'Tap to add · press and hold to remove one',
     total: 'Total',
     'nick.title': 'Enter your name',
     'nick.hint': 'It goes on your receipt and is how staff will call you',
@@ -775,18 +763,19 @@ const STR = {
     'shop.title': 'Shop', 'shop.items': (n) => `${n} item${n === 1 ? '' : 's'}`,
     'shop.left': (n) => `${n} left`, 'shop.out': 'Sold out', 'shop.empty': 'No products available',
     'pay.title': 'Payment', 'pay.due': 'Amount due',
-    'pay.cash.t': 'Cash', 'pay.cash.d': 'Accepts ฿20 / ฿50 / ฿100 notes and coins',
+    'pay.cash.t': 'Cash', 'pay.cash.d': 'Accepts ฿1 / ฿5 / ฿10 coins and ฿20 / ฿50 / ฿100 notes',
     'pay.cash.noCoins': 'Not enough coins for change — QR payment only right now',
     'pay.cash.satang': 'This amount includes satang and cannot be given in change. Please pay by QR.',
     'pay.cash.tooBig': 'Too large to take in cash. Please pay by QR.',
     'pay.qr.t': 'Scan to pay (QR)', 'pay.qr.d': 'PromptPay — works with any Thai bank app',
     'cash.title': 'Insert cash', 'cash.got': 'Received', 'cash.left': 'Still needed',
-    'cash.insert': 'Insert notes into the slot below', 'cash.pay': 'Pay',
-    'cash.dim': 'Dimmed notes cannot be changed right now',
+    'cash.insert': 'Insert coins or notes into the slot below', 'cash.pay': 'Pay',
+    'cash.dim': 'Dimmed amounts cannot be changed or returned right now',
     'cash.exact': 'Exact amount — no change due',
     'cash.change': (amt, coins) => `Change ฿${baht(amt)}  (${coins})`,
     'cash.cant': 'Not enough coins for change. Please ask a staff member.',
-    'coin.10': (n) => `฿10 x${n}`, 'coin.5': (n) => `฿5 x${n}`,
+    'cash.refund': (amt) => `฿${baht(amt)} returned — collect it from the tray below`,
+    coin: (v, n) => `฿${v} x${n}`,
     'done.change': (amt) => `Collect ฿${baht(amt)} change from the tray below`,
     'qr.title': 'Scan to pay', 'qr.done': 'I have paid',
     'qr.caption': 'Scan the code, transfer the amount shown above, then press the button below',
@@ -813,6 +802,11 @@ const STR = {
     'res.ok': '签到成功', 'res.fail': '签到失败',
     'res.visits': (n) => `第 ${n} 次到访`,
     'res.until': (d) => `有效期至 ${d}`,
+    'res.staff': '员工账户 · 永久有效',
+    'res.punchKind': '次卡', 'res.punchLeft': (n) => `剩余 ${n} 次`,
+    'res.punchLow': '次数快用完了，请到柜台续卡',
+    'res.punchEmpty': '次卡已用完，请到柜台续卡',
+    'res.punchAlready': (n) => `今天已签到（剩余 ${n} 次）`,
     'res.expiring': (n) => (n === 0 ? '⚠ 今天到期 — 请到柜台续费' : `⚠ 还剩 ${n} 天 — 请到柜台续费`),
     'res.callStaff': '请联系工作人员',
     'res.noPhone': '系统中没有这个手机号',
@@ -844,6 +838,7 @@ const STR = {
     'dp.per': (p) => `每人 ${baht(p)} 泰铢`,
     'dp.hint': '学生可能需要在柜台出示学生证',
     'dp.sum': (a, s) => [a ? `成人 ${a}` : '', s ? `学生 ${s}` : ''].filter(Boolean).join(' · '),
+    'dp.more': '加购商品', 'dp.moreHint': '点击添加 · 长按减少一件',
     total: '合计',
     'nick.title': '请输入您的名字',
     'nick.hint': '将打印在小票上，工作人员也会这样称呼您',
@@ -852,18 +847,19 @@ const STR = {
     'shop.title': '购买商品', 'shop.items': (n) => `${n} 件`,
     'shop.left': (n) => `剩 ${n}`, 'shop.out': '售罄', 'shop.empty': '暂无商品',
     'pay.title': '支付', 'pay.due': '应付金额',
-    'pay.cash.t': '现金', 'pay.cash.d': '接受 20 / 50 / 100 泰铢纸币和硬币',
+    'pay.cash.t': '现金', 'pay.cash.d': '接受 1 / 5 / 10 泰铢硬币和 20 / 50 / 100 泰铢纸币',
     'pay.cash.noCoins': '零钱不足，目前仅支持扫码支付',
     'pay.cash.satang': '金额含角币，无法找零，请扫码支付',
     'pay.cash.tooBig': '金额过大，无法用现金支付，请扫码支付',
     'pay.qr.t': '扫码支付', 'pay.qr.d': 'PromptPay — 支持泰国各家银行',
     'cash.title': '投入现金', 'cash.got': '已收', 'cash.left': '还需',
-    'cash.insert': '请将纸币投入下方投币口', 'cash.pay': '支付',
-    'cash.dim': '灰色的纸币目前无法找零',
+    'cash.insert': '请将硬币或纸币投入下方投币口', 'cash.pay': '支付',
+    'cash.dim': '灰色的金额目前无法找零或退还',
     'cash.exact': '金额刚好，无需找零',
     'cash.change': (amt, coins) => `找零 ${baht(amt)} 泰铢（${coins}）`,
     'cash.cant': '零钱不足，请联系工作人员',
-    'coin.10': (n) => `10泰铢 x${n}`, 'coin.5': (n) => `5泰铢 x${n}`,
+    'cash.refund': (amt) => `已退还 ${baht(amt)} 泰铢，请在下方托盘取回`,
+    coin: (v, n) => `${v}泰铢 x${n}`,
     'done.change': (amt) => `请在下方托盘取回 ${baht(amt)} 泰铢零钱`,
     'qr.title': '扫码支付', 'qr.done': '我已支付',
     'qr.caption': '扫码后按上方金额转账，然后按下方按钮',
@@ -940,10 +936,11 @@ const state = {
   paying: null, // 'daypass' | 'shop'
   cash: { got: 0 },
   qrBusy: false,
-  // Coins loaded in the two hoppers. The real build reads these back from the
-  // dispenser's own counters; until that hardware exists they start at the
-  // float the parts list specifies.
-  coins: { ten: 300, five: 200 },
+  // Coins loaded in the three hoppers. The real build reads these back from the
+  // dispenser's own counters; until that hardware exists the 10 and 5 start at
+  // the float the parts list specifies. The parts list has no 1-baht hopper
+  // yet — without one, a 1-baht coin taken in could never be handed back.
+  coins: { ten: 300, five: 200, one: 200 },
   packages: [],
   birthdayDiscount: { type: 'Percent', value: 5 },
   renew: { member: null, pkg: null, amount: 0, busy: false },
@@ -981,18 +978,6 @@ document.querySelectorAll('[data-go]').forEach((el) => {
 });
 $('idle').addEventListener('click', () => go('menu'));
 
-const COIN_PRESETS = { full: { ten: 300, five: 200 }, low: { ten: 1, five: 1 }, empty: { ten: 0, five: 0 } };
-$('demoTools').addEventListener('click', (e) => {
-  e.stopPropagation(); // sits inside the idle screen, whose click opens the menu
-  const k = e.target.dataset && e.target.dataset.coins;
-  if (!k) return;
-  state.coins = { ...COIN_PRESETS[k] };
-  renderCoinNow();
-});
-function renderCoinNow() {
-  $('coinNow').textContent = `(10 บาท x${state.coins.ten} · 5 บาท x${state.coins.five})`;
-}
-
 /* ------------------------------------------------------------ idle timer */
 let idleAt = Date.now();
 function resetIdle() { idleAt = Date.now(); }
@@ -1004,7 +989,12 @@ setInterval(() => {
   // An abandoned sale must not sit on screen holding someone's half-finished
   // order — but the countdown only makes sense once they can see it coming.
   if (current === 'idle' || current === 'working') { bar.style.width = '0'; return; }
-  if (left <= 0) { go('idle'); return; }
+  if (left <= 0) {
+    // Whoever walked away from the cash slot gets their money back in the tray
+    // before the sale is dropped, rather than it vanishing with the screen.
+    if (current === 'payCash' && !refundCash()) { failScreen(t('cash.cant')); return; }
+    go('idle'); return;
+  }
   bar.style.width = left < IDLE_WARN_MS ? `${(left / IDLE_WARN_MS) * 100}%` : '0';
 }, 300);
 
@@ -1029,27 +1019,6 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 
-/* ------------------------------------------------------ ตัวหนังสือวิ่ง */
-const MARQUEE = ['สแกนจ่ายได้อย่างเดียว', 'QR payment only', '仅支持扫码支付'];
-
-/**
- * Fill both bands with enough repeats to cover the screen, then duplicate the
- * whole run so the -50% keyframe lands on an identical frame. Measuring first
- * matters because the three phrases together are narrower than the panel at
- * some sizes, which would otherwise scroll a visible gap across the screen.
- */
-function buildMarquee() {
-  const unit = MARQUEE.map((s) => `<span>${s}</span><b>·</b>`).join('');
-  document.querySelectorAll('.marquee .track').forEach((tr) => {
-    tr.innerHTML = unit;
-    const unitW = tr.scrollWidth || 1;
-    const reps = Math.max(1, Math.ceil(tr.parentElement.clientWidth / unitW) + 1);
-    const half = unit.repeat(reps);
-    tr.innerHTML = half + half;
-  });
-}
-window.addEventListener('resize', buildMarquee);
-
 /* ---------------------------------------------------------------- clock */
 function tick() {
   const th = new Date(Date.now() + 7 * 3600 * 1000);
@@ -1063,7 +1032,9 @@ const dayPassTotal = () =>
   state.dayPass.adult * state.prices.adult + state.dayPass.student * state.prices.student;
 const cartTotal = () => state.cart.reduce((s, i) => s + i.price * i.qty, 0);
 const cartCount = () => state.cart.reduce((s, i) => s + i.qty, 0);
-const payTotal = () => (state.paying === 'daypass' ? dayPassTotal() : cartTotal());
+// The basket is shared: a day-pass sale carries whatever was picked under the
+// counters, while a shop-only sale ignores counters someone left set earlier.
+const payTotal = () => (state.paying === 'daypass' ? dayPassTotal() + cartTotal() : cartTotal());
 
 /* --------------------------------------------------------------- day pass */
 document.querySelectorAll('#daypass .stepper').forEach((st) => {
@@ -1080,7 +1051,8 @@ function renderDayPass() {
   $('qStudent').textContent = state.dayPass.student;
   $('pxAdult').textContent = t('dp.per', state.prices.adult);
   $('pxStudent').textContent = t('dp.per', state.prices.student);
-  $('dpTotal').textContent = baht(dayPassTotal());
+  $('dpTotal').textContent = baht(dayPassTotal() + cartTotal());
+  // Products alone are the shop screen's job; this one still needs an entry.
   $('dpNext').disabled = dayPassTotal() <= 0;
 }
 
@@ -1207,8 +1179,23 @@ $('nickOk').addEventListener('click', () => {
 });
 
 /* ------------------------------------------------------------------- shop */
+/* One basket, two places to fill it: the shop screen, and under the day-pass
+   counters so someone paying for entry can add a drink in the same payment. */
 function renderShop() {
-  const grid = $('prodGrid');
+  fillProducts($('prodGrid'));
+  fillProducts($('dpProdGrid'));
+  $('dpMore').hidden = !state.products.some((p) => p.status === 'Active');
+  $('cartCount').textContent = t('shop.items', cartCount());
+  $('shopTotal').textContent = baht(cartTotal());
+  $('shopNext').disabled = cartTotal() <= 0;
+  renderDayPass(); // its total includes the basket
+}
+
+// Set when a long press has taken one off, so the click the browser fires on
+// release doesn't put it straight back.
+let pressedLong = false;
+
+function fillProducts(grid) {
   grid.innerHTML = '';
   const sellable = state.products.filter((p) => p.status === 'Active');
   if (!sellable.length) {
@@ -1226,18 +1213,21 @@ function renderShop() {
       <div class="pp">${baht(p.price)}</div>
       <div class="muted" style="font-size:calc(var(--u)*2.7)">
         ${p.stock === null ? '' : out ? t('shop.out') : t('shop.left', p.stock)}</div>`;
-    b.addEventListener('click', () => { addToCart(p); renderShop(); });
+    b.addEventListener('click', () => {
+      if (pressedLong) { pressedLong = false; return; }
+      addToCart(p); renderShop();
+    });
     // Long-press removes one, so a mis-tap is recoverable without a second control.
     let pressTimer = null;
     b.addEventListener('pointerdown', () => {
-      pressTimer = setTimeout(() => { removeFromCart(p); renderShop(); }, 550);
+      pressedLong = false;
+      pressTimer = setTimeout(() => { pressedLong = true; removeFromCart(p); renderShop(); }, 550);
     });
-    ['pointerup', 'pointerleave'].forEach((e) => b.addEventListener(e, () => clearTimeout(pressTimer)));
+    // A finger that starts scrolling the list sends pointercancel, not
+    // pointerup — without it, scrolling past a product would take one away.
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => b.addEventListener(e, () => clearTimeout(pressTimer)));
     grid.appendChild(b);
   });
-  $('cartCount').textContent = t('shop.items', cartCount());
-  $('shopTotal').textContent = baht(cartTotal());
-  $('shopNext').disabled = cartTotal() <= 0;
 }
 
 function addToCart(p) {
@@ -1255,11 +1245,16 @@ function removeFromCart(p) {
 $('shopNext').addEventListener('click', () => { state.paying = 'shop'; openPayChoice(); });
 
 /* ---------------------------------------------------------------- payment */
-/* Notes the bill acceptor is set to take. 500 and 1000 are switched off on
-   purpose: a 500 against a 75-baht day pass needs 425 in change, which is 43
-   ten-baht coins — longer than anyone will wait and enough to empty the hopper
-   in one sale. */
-const NOTES = [20, 50, 100];
+/* What the coin and bill acceptors are set to take. 500 and 1000 notes are
+   switched off on purpose: a 500 against a 75-baht day pass needs 425 in
+   change, which is 43 ten-baht coins — longer than anyone will wait and enough
+   to empty the hopper in one sale. */
+const CASH_IN = [
+  { v: 1, coin: true }, { v: 5, coin: true }, { v: 10, coin: true },
+  { v: 20 }, { v: 50 }, { v: 100 }
+];
+/* The hoppers that pay change out, largest first. */
+const HOPPERS = [['ten', 10], ['five', 5], ['one', 1]];
 /* Cash is only offered on the small sales. Every real bill in the records is
    under 200 baht, while a package is 800 and up — and a note acceptor with no
    refund path would strand a customer's money if they stopped feeding it
@@ -1271,19 +1266,22 @@ function openPayChoice() {
   $('payAmount').textContent = baht(total);
   $('payItems').textContent = payDescription();
 
-  const canCash = total <= CASH_MAX && cashPossible(total, state.coins);
+  const whole = Number.isInteger(total);
+  const canCash = whole && total <= CASH_MAX && acceptableCash(total, 0, state.coins).length > 0;
   $('payCashBtn').disabled = !canCash;
   $('payCashBtn').style.opacity = canCash ? '1' : '.4';
   $('cashHint').textContent = canCash
     ? t('pay.cash.d')
-    : (total % 5 !== 0 ? t('pay.cash.satang')
+    : (!whole ? t('pay.cash.satang')
       : total > CASH_MAX ? t('pay.cash.tooBig') : t('pay.cash.noCoins'));
+  $('payRefund').textContent = '';
   go('pay');
 }
 
 function payDescription() {
   return state.paying === 'daypass'
-    ? [state.nick, t('dp.sum', state.dayPass.adult, state.dayPass.student)].filter(Boolean).join('  ·  ')
+    ? [state.nick, t('dp.sum', state.dayPass.adult, state.dayPass.student),
+      cartCount() ? t('shop.items', cartCount()) : ''].filter(Boolean).join('  ·  ')
     : t('shop.items', cartCount());
 }
 
@@ -1291,50 +1289,66 @@ $('payBack').addEventListener('click', () => go(state.paying === 'daypass' ? 'ni
 
 /* ------------------------------------------------------------ เงินสด */
 /**
- * Coins to hand back, or null if this machine cannot make that amount.
- * Greedy on tens but capped by what is actually in the hopper — the amount is
- * always a multiple of 5 and so is every ten, so the remainder stays payable
- * in fives.
+ * Coins to hand back, or null if the hoppers cannot make that amount.
+ * Largest coin first, capped by what each hopper holds. No other split can
+ * succeed where this one fails: each coin divides the one above it, so holding
+ * back a bigger coin only ever asks more of the smaller hoppers.
  */
 function planChange(amount, coins) {
-  if (amount < 0) return null;
-  if (amount % 5 !== 0) return null; // เครื่องทอนเหรียญทอนสตางค์ไม่ได้
-  const ten = Math.min(Math.floor(amount / 10), coins.ten);
-  const five = (amount - ten * 10) / 5;
-  if (five > coins.five) return null;
-  return { ten, five };
+  if (amount < 0 || !Number.isInteger(amount)) return null; // เครื่องทอนเหรียญทอนสตางค์ไม่ได้
+  let rest = amount;
+  const plan = {};
+  HOPPERS.forEach(([k, v]) => {
+    plan[k] = Math.min(Math.floor(rest / v), coins[k]);
+    rest -= plan[k] * v;
+  });
+  return rest === 0 ? plan : null;
 }
 
 /** "เหรียญ 10 x2" — a denomination the machine isn't paying out is left off
     rather than shown as x0, which reads as an error to the person waiting. */
 function coinWords(change) {
-  return [change.ten ? t('coin.10', change.ten) : '',
-    change.five ? t('coin.5', change.five) : ''].filter(Boolean).join(' · ');
+  return HOPPERS.map(([k, v]) => (change[k] ? t('coin', v, change[k]) : ''))
+    .filter(Boolean).join(' · ');
 }
 
-/** Is there any way to pay this total in notes we accept and still change it? */
-function cashPossible(total, coins) {
-  if (total % 5 !== 0) return false;
-  for (let a = 0; a <= 10; a++) {
-    for (let b = 0; b <= 4; b++) {
-      for (let c = 0; c <= 12; c++) {
-        const sum = a * 20 + b * 50 + c * 100;
-        if (sum < total) continue;
-        if (planChange(sum - total, coins)) return true;
-      }
-    }
-  }
-  return false;
-}
-
-/** Notes we can safely take right now: either they don't finish the payment,
-    or they do and we can change the difference. */
-function acceptableNotes(total, got, coins) {
-  return NOTES.filter((n) => {
-    const after = got + n;
-    return after < total ? true : planChange(after - total, coins) !== null;
+/** Amounts we can safely take right now. Money that goes in has to be able to
+    come back out — as a refund if the customer gives up, and as change if it
+    reaches the total — because the acceptors have no way to hand it back
+    themselves. Checking at the moment it goes in is what lets Back and the
+    idle timeout always return everything. */
+function acceptableCash(total, got, coins) {
+  if (got >= total) return [];
+  return CASH_IN.map((c) => c.v).filter((v) => {
+    const after = got + v;
+    return planChange(after, coins) !== null
+      && (after < total || planChange(after - total, coins) !== null);
   });
 }
+
+function dispense(plan) {
+  // Take the coins out of stock the moment they leave the hopper, not when the
+  // sale is recorded — they are in the tray either way.
+  HOPPERS.forEach(([k]) => { state.coins[k] -= plan[k]; });
+}
+
+/** Hand back everything inserted so far. False only if the hoppers cannot
+    make it, which acceptableCash is there to prevent. */
+function refundCash() {
+  if (state.cash.got <= 0) return true;
+  const back = planChange(state.cash.got, state.coins);
+  if (!back) return false;
+  dispense(back);
+  state.cash = { got: 0 };
+  return true;
+}
+
+$('cashBack').addEventListener('click', () => {
+  const got = state.cash.got;
+  if (!refundCash()) { failScreen(t('cash.cant')); return; }
+  go('pay');
+  $('payRefund').textContent = got > 0 ? t('cash.refund', got) : '';
+});
 
 $('payCashBtn').addEventListener('click', () => {
   if ($('payCashBtn').disabled) return;
@@ -1350,15 +1364,15 @@ function renderCash() {
   $('cashGot').textContent = baht(state.cash.got);
   $('cashLeft').textContent = baht(left);
 
-  const ok = acceptableNotes(total, state.cash.got, state.coins);
+  const ok = acceptableCash(total, state.cash.got, state.coins);
   const box = $('noteBtns');
   box.innerHTML = '';
-  NOTES.forEach((n) => {
+  CASH_IN.forEach(({ v, coin }) => {
     const b = document.createElement('button');
-    b.className = 'note';
-    b.textContent = `฿${n}`;
-    b.disabled = !ok.includes(n);
-    b.addEventListener('click', () => { state.cash.got += n; renderCash(); });
+    b.className = coin ? `note coin c${v}` : 'note';
+    b.textContent = `฿${v}`;
+    b.disabled = !ok.includes(v);
+    b.addEventListener('click', () => { state.cash.got += v; renderCash(); });
     box.appendChild(b);
   });
 
@@ -1378,11 +1392,7 @@ $('cashDone').addEventListener('click', () => {
   const total = payTotal();
   const change = planChange(state.cash.got - total, state.coins);
   if (!change) return;
-  // Take the coins out of stock at the moment we commit, not when the sale is
-  // recorded — the hopper has physically dispensed them either way.
-  state.coins.ten -= change.ten;
-  state.coins.five -= change.five;
-  renderCoinNow();
+  dispense(change);
   submit('cash', '', state.cash.got - total);
 });
 
@@ -1413,9 +1423,14 @@ function onSaleSlip(code) {
 /* ----------------------------------------------------------- submit sale */
 async function submit(method, qrData, changeAmount) {
   go('working');
+  // Send exactly what the total on screen was built from. Counters left set by
+  // someone who backed out and bought from the shop were never in that total,
+  // and the server would otherwise charge for them.
   const dayPassItems = [];
-  if (state.dayPass.adult > 0) dayPassItems.push({ type: 'adult', qty: state.dayPass.adult, price: state.prices.adult });
-  if (state.dayPass.student > 0) dayPassItems.push({ type: 'student', qty: state.dayPass.student, price: state.prices.student });
+  if (state.paying === 'daypass') {
+    if (state.dayPass.adult > 0) dayPassItems.push({ type: 'adult', qty: state.dayPass.adult, price: state.prices.adult });
+    if (state.dayPass.student > 0) dayPassItems.push({ type: 'student', qty: state.dayPass.student, price: state.prices.student });
+  }
 
   const finish = (msg) => {
     $('doneMsg').textContent = msg;
@@ -1521,7 +1536,10 @@ document.querySelector('[data-go="phonePad"]').addEventListener('click', () => {
 
 /* ------------------------------------------------------------- check-in */
 async function doCheckIn(phone) {
-  const hits = membersByPhone(phone);
+  go('working');
+  let hits;
+  try { hits = await membersByPhone(phone); }
+  catch (e) { return checkinFail(e.message || t('err.connect')); }
   if (!hits.length) return checkinFail(t('res.noPhone'));
   // Two members already share a phone number in this data. Without a PIN there
   // is nothing to tell them apart, so the person standing here has to say which
@@ -1530,8 +1548,15 @@ async function doCheckIn(phone) {
   checkInMember(hits[0]);
 }
 
-function membersByPhone(phone) {
-  return state.members.filter((m) => (m.phone || '').replace(/\D/g, '') === phone);
+/* The cabinet no longer holds the member list. It asks the server about the
+   one number typed in and gets back just what the result screen shows — so
+   someone who got past the kiosk browser would find no phones, emails or
+   birthdays here to read. Demo mode keeps its made-up list. */
+async function membersByPhone(phone) {
+  if (state.mode === 'demo') {
+    return state.members.filter((m) => (m.phone || '').replace(/\D/g, '') === phone);
+  }
+  return callServer('kioskFindMember', { phone });
 }
 
 function showPicker(hits) {
@@ -1542,14 +1567,42 @@ function showPicker(hits) {
     b.className = 'tile';
     b.innerHTML = `<div class="ic" style="background:rgba(34,197,94,.14);color:#4ade80">
         <i class="fa-solid fa-user"></i></div>
-      <div><div class="t">${m.fullName}</div><div class="d">${m.package || ''}</div></div>`;
+      <div><div class="t">${m.fullName}</div><div class="d">${m.kind === 'punch' ? t('res.punchKind') + ' · ' + t('res.punchLeft', m.remaining) : (m.package || '')}</div></div>`;
     b.addEventListener('click', () => checkInMember(m));
     list.appendChild(b);
   });
   go('pickMember');
 }
 
+/* บัตรเหมาจ่าย: no expiry, just a count. One visit comes off per day, and the
+   number left is the thing the customer needs to see on the way in. */
+async function checkInPunch(c) {
+  if (c.remaining <= 0) return checkinFail(t('res.punchEmpty'), c.fullName);
+  go('working');
+  let res;
+  if (state.mode === 'demo') {
+    res = { success: true, remaining: c.remaining - 1, total: c.totalBought };
+    c.remaining -= 1;
+  } else {
+    try { res = await callServer('punchCheckIn', { cardId: c.cardId }); }
+    catch (e) { return checkinFail(e.message || t('err.connect'), c.fullName); }
+  }
+  if (!res.success) {
+    return checkinFail(res.already ? t('res.punchAlready', res.remaining) : (res.remaining === 0 ? t('res.punchEmpty') : res.message), c.fullName);
+  }
+  $('ciIcon').className = 'bigicon ' + (res.remaining <= 2 ? 'warn' : 'ok');
+  $('ciIcon').innerHTML = '<i class="fa-solid fa-check"></i>';
+  $('ciTitle').textContent = t('res.ok');
+  $('ciName').textContent = c.fullName;
+  $('ciMeta').textContent = [t('res.punchKind'), t('res.punchLeft', res.remaining),
+    res.remaining === 0 ? t('res.punchEmpty') : res.remaining <= 2 ? t('res.punchLow') : ''].filter(Boolean).join('\n');
+  $('ciRenew').style.display = 'none';
+  go('checkinResult');
+  setTimeout(() => { if (current === 'checkinResult') go('idle'); }, 9000);
+}
+
 async function checkInMember(m) {
+  if (m.kind === 'punch') return checkInPunch(m);
   const st = membershipState(m);
   if (st.state === 'expired') {
     checkinFail(t('res.expired', showDate(m.expiryDate)), m.fullName);
@@ -1569,7 +1622,6 @@ async function checkInMember(m) {
     const res = await callServer('manualCheckIn', { docId: m.docId });
     if (!res.success) return checkinFail(res.message, m.fullName);
     checkinOk(m, st, (m.checkInCount || 0) + 1);
-    loadMembers().catch(() => {});
   } catch (e) {
     checkinFail(e.message || t('err.connect'), m.fullName);
   }
@@ -1586,6 +1638,7 @@ function checkinOk(m, st, count) {
   // st.label is Thai from the shared module, so build the warning from the
   // day count instead and let each language phrase it itself.
   if (st.state === 'expiring') lines.push(t('res.expiring', st.days));
+  else if (st.staff) lines.push(t('res.staff'));
   else if (m.expiryDate) lines.push(t('res.until', showDate(m.expiryDate)));
   $('ciMeta').textContent = lines.join('\n');
   offerRenewal(m, st);
@@ -1755,7 +1808,6 @@ async function submitRenewal(qrData) {
     let checked = null;
     try { checked = await callServer('manualCheckIn', { docId: m.docId }); } catch (e2) { /* renewal still stands */ }
     renewOk(m, pkg, res.paidAmount, checked);
-    loadMembers().catch(() => {});
   } catch (e) {
     state.renew.busy = false;
     renewFail(e.message || t('err.connect'), m.fullName);
@@ -1799,11 +1851,14 @@ function askSignupName() {
 
 function askSignupPhone() {
   openPad({ titleKey: 'su.phone', min: 9, max: 10, okKey: 'btn.next', back: 'menu',
-    onDone: (v) => {
+    onDone: async (v) => {
       // Someone who is already a member should be checked in, not signed up a
       // second time — this data already has duplicate phone numbers and every
       // extra one makes the check-in picker worse for everybody on that number.
-      const already = membersByPhone(v);
+      let already;
+      // A visit-pass holder moving to a monthly membership is a real signup.
+      try { already = (await membersByPhone(v)).filter((x) => x.kind !== 'punch'); }
+      catch (e) { return signupFail(e.message || t('err.connect')); }
       if (already.length) return signupFail(t('su.already', already[0].fullName));
       state.signup.phone = v;
       askSignupDob();
@@ -1904,7 +1959,6 @@ async function submitSignup(qrData) {
     });
     if (!res.success) { state.signup.busy = false; return signupFail(res.message); }
     signupOk(res, expiry);
-    loadMembers().catch(() => {});
   } catch (e) {
     state.signup.busy = false;
     signupFail(e.message || t('err.connect'));
@@ -1940,7 +1994,6 @@ function signupFail(msg) {
 /* ------------------------------------------------------------- data load */
 async function loadPrices() { state.prices = await callServer('getDailyPassPrices'); }
 async function loadProducts() { state.products = await callServer('getProductList'); renderShop(); }
-async function loadMembers() { state.members = await callServer('getMemberList'); }
 async function loadPackages() { state.packages = await callServer('getPackageList'); }
 async function loadBirthdayDiscount() {
   // Needed so the price on screen matches what the server will actually charge
@@ -1972,7 +2025,9 @@ function demoData() {
       package: 'รายเดือน', expiryDate: shift(20), status: 'Active', checkInCount: 5 },
     // Birthday month, so the renewal price on screen shows the discount.
     { docId: 'd5', fullName: 'ปรีชา มั่นคง', phone: '0861234567', isBirthdayMonth: true,
-      package: 'รายเดือน', expiryDate: shift(-2), status: 'Active', checkInCount: 21 }
+      package: 'รายเดือน', expiryDate: shift(-2), status: 'Active', checkInCount: 21 },
+    // A punch-card customer, so the visits-left screen can be shown.
+    { kind: 'punch', cardId: 'p1', fullName: 'มานี เหมาจ่าย', phone: '0870000001', remaining: 3, totalBought: 10 }
   ];
   state.packages = [
     { name: 'รายเดือน', price: 800, durationMonths: 1, status: 'Active' },
@@ -1986,9 +2041,7 @@ function demoData() {
 function afterReady() {
   $('gate').style.display = 'none';
   $('frame').classList.toggle('demo', state.mode === 'demo');
-  renderCoinNow();
   setLang(DEFAULT_LANG); // also draws everything that depends on language
-  buildMarquee();
   go('idle');
 }
 
@@ -2006,7 +2059,7 @@ $('gateLogin').addEventListener('click', async () => {
   const btn = $('gateLogin');
   btn.disabled = true; btn.textContent = 'กำลังเข้าสู่ระบบ...';
   try {
-    const res = await callServer('loginAdmin', { user, pass });
+    const res = await callServer('loginKiosk', { user, pass });
     if (!res.success) throw new Error(res.message || 'เข้าสู่ระบบไม่สำเร็จ');
     await signInWithCustomToken(auth, res.token);
     // onAuthStateChanged picks it up and boots into live mode.
@@ -2020,9 +2073,16 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) return; // gate stays up; demo button still available
   try {
     const token = await user.getIdTokenResult();
-    if (token.claims.role !== 'admin') return;
+    if (token.claims.role !== 'kiosk') {
+      // A cabinet set up before the kiosk role existed is still holding a full
+      // admin session. Drop it rather than run on it — the server would refuse
+      // the phone lookup anyway — and ask for the one-time login again.
+      await signOut(auth);
+      $('gateErr').textContent = 'ตู้ต้องเข้าสู่ระบบใหม่อีกครั้ง (ระบบเปลี่ยนเป็นบัญชีเฉพาะตู้ที่ปลอดภัยกว่า)';
+      return;
+    }
     state.mode = 'live';
-    await Promise.all([loadPrices(), loadProducts(), loadMembers(),
+    await Promise.all([loadPrices(), loadProducts(),
       loadPackages(), loadBirthdayDiscount()]);
     afterReady();
   } catch (e) {

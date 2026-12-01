@@ -167,7 +167,8 @@ exports.generateReceiptPDF = onCall(async (request) => {
 exports.exportMembersPDF = onCall(async (request) => {
   requireAuth(request, 'admin');
   const { getMemberListCore_ } = require('./02_members');
-  const list = await getMemberListCore_();
+  // A member report numbers its rows, so a staff account would be counted as a member.
+  const list = (await getMemberListCore_()).filter((m) => !m.staff);
   const headers = ['ลำดับ', 'ชื่อ-นามสกุล', 'เบอร์โทร', 'แพ็กเกจ', 'หมดอายุ', 'สถานะ', 'เข้ายิม (ครั้ง)'];
   const rows = list.map((m, idx) => [idx + 1, m.fullName, m.phone, m.package, m.expiryDate, m.status, m.checkInCount]);
   return generatePDFReport_('รายงานรายชื่อสมาชิกทั้งหมด', headers, rows, 'Members_Report');

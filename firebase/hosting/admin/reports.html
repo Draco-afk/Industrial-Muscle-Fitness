@@ -80,7 +80,7 @@
     <div class="panel rounded-2xl overflow-hidden overflow-x-auto mb-6">
       <table class="w-full">
         <thead><tr>
-          <th>วันที่</th><th class="text-right">สมาชิก</th><th class="text-right">รายวัน</th><th class="text-right">สินค้า</th>
+          <th>วันที่</th><th class="text-right">สมาชิก</th><th class="text-right">รายวัน</th><th class="text-right" title="รวมบัตรเหมาจ่าย">สินค้า/เหมา</th>
           <th class="text-right">รายจ่าย</th><th class="text-right">เงินสด</th><th class="text-right">เงินโอน</th><th class="text-right">รวม</th><th></th>
         </tr></thead>
         <tbody id="rows"></tbody>
@@ -247,7 +247,7 @@
 
       renderOverrideBanner(report.overriddenDays || []);
 
-      renderSummary(report.totals, report.trainerFees);
+      renderSummary(report.totals, report.trainerFees, report.newSignups || []);
 
       $('topProducts').innerHTML = report.topProducts.length
         ? report.topProducts.slice(0, 10).map((p) => `<div class="flex justify-between border-b border-gray-900 pb-1"><span>${escapeHtml(p.name)} (${p.qty})</span><span class="text-gray-400">${baht(p.revenue)}</span></div>`).join('')
@@ -276,7 +276,7 @@
       return `${people.toLocaleString('th-TH')} คน` + (parts.length ? ` · ${parts.join(' · ')}` : '');
     }
 
-    function renderSummary(t, trainerFees) {
+    function renderSummary(t, trainerFees, newSignups) {
       const card = (label, value, opts = {}) => `
         <div class="panel rounded-2xl p-5">
           <p class="text-[10px] uppercase tracking-widest text-gray-500 mb-1">${label}</p>
@@ -292,15 +292,25 @@
 
       const bills = t.monthlyBills || 0;
       $('summary').innerHTML = `
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-          ${card('สมาชิกรายเดือน', baht(t.membership), { sub: `${t.membershipCount || 0} รายการ` })}
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+          ${card('🆕 สมัครสมาชิกใหม่ (รายเดือน)', baht(t.membershipNew || 0), { color: 'text-yellow-400', sub: `${t.membershipNewCount || 0} คน` })}
+          ${card('🔁 ต่ออายุสมาชิก (รายเดือน)', baht(t.membershipRenew || 0), { color: 'text-green-400',
+            sub: `${t.membershipRenewCount || 0} รายการ${t.membershipOther ? ` · วันที่พิมพ์ยอดเอง (แยกไม่ได้) ${baht(t.membershipOther)}` : ''}` })}
+          ${card('🎟️ บัตรเหมาจ่าย', baht(t.punch || 0), { color: 'text-purple-400', sub: `ขาย ${t.punchSales || 0} บัตร · ${t.punchVisitsSold || 0} ครั้ง` })}
           ${card('ค่าเข้ารายวัน', baht(t.dayPass), { sub: dayPassSub(t) })}
           ${card('ขายสินค้า', baht(t.products), { sub: `${(t.productQty || 0).toLocaleString('th-TH')} ชิ้น` })}
           ${card('รวมรายรับทั้งหมด', baht(t.grandTotal), {
             color: 'text-red-500',
-            sub: `${t.dailyCount || 0} บิลรายวัน/สินค้า`
+            sub: `สมาชิกรวม ${baht(t.membership)} · ${t.dailyCount || 0} บิลรายวัน/สินค้า`
           })}
         </div>
+        ${newSignups.length ? `
+        <details class="panel rounded-2xl p-4 mt-4">
+          <summary class="cursor-pointer text-sm font-bold text-yellow-400">รายชื่อสมัครสมาชิกใหม่ในช่วงนี้ (${newSignups.length} คน)</summary>
+          <div class="overflow-x-auto mt-3"><table class="w-full"><thead><tr><th>วันที่</th><th>ชื่อ</th><th>แพ็กเกจ</th><th class="text-right">ยอด</th></tr></thead><tbody>
+            ${newSignups.map((n) => `<tr><td class="text-gray-400 font-mono">${escapeHtml(n.date)}</td><td>${escapeHtml(n.name)}</td><td class="text-gray-400">${escapeHtml(n.package)}</td><td class="text-right">${baht(n.amount)}</td></tr>`).join('')}
+          </tbody></table></div>
+        </details>` : ''}
         <div class="grid grid-cols-2 gap-4 mt-4">
           ${card('💵 เงินสด', baht(t.cash), { sub: 'หักรายจ่ายหน้าร้านแล้ว' })}
           ${card('📱 เงินโอน', baht(t.transfer), { sub: 'หักรายจ่ายหน้าร้านแล้ว' })}
@@ -374,7 +384,8 @@
     }
 
     async function exportMembersExcel() {
-      const members = await callServer('getMemberList');
+      // A staff account is not a member; leave it off a numbered member list.
+      const members = (await callServer('getMemberList')).filter((m) => !m.staff);
       await exportRowsToExcel(members.map((m, i) => ({
         'ลำดับ': i + 1,
         'ชื่อ-นามสกุล': m.fullName,
